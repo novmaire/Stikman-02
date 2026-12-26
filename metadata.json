@@ -1,0 +1,6 @@
+{
+  "name": "SerasaAnim — Visual Development V2",
+  "description": "Studio pengembangan visual animasi 2D Cinematic Stickman dalam lingkungan 3D interaktif: Karakter, Pakaian, Lingkungan 3D, Uji Animasi 9:16, serta pemutar dan ekspor episode Lima Menit Lagi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
