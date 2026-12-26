@@ -1,10 +1,18 @@
 import { V2_PALETTE, getArchetype, getOutfit } from './catalog';
 import {
+  drawHairBack,
+  drawHairFront,
+  drawHeadwear,
+  getHeadwearCoverage,
+} from './hairRenderer';
+import {
   CharacterAngle,
   CharacterArchetype,
   CharacterExpression,
   CharacterPose,
   CharacterTypeId,
+  HairStyleId,
+  HeadwearId,
   OutfitDefinition,
   OutfitId,
   SkinToneKey,
@@ -20,6 +28,25 @@ export interface CharacterRenderParams {
   facing?: 1 | -1;
   /** Override skin tone if user inspects different skin tones */
   skinToneOverride?: SkinToneKey;
+  /** Optional hair style override (undefined = archetype default, 'botak' = bald) */
+  hairId?: HairStyleId;
+  /** Optional hair color HEX override (undefined = archetype default) */
+  hairColor?: string;
+  /** Optional standalone headwear accessory (cap, helm, tudung, mahkota, beanie, headband) */
+  headwear?: HeadwearId;
+  /** Optional outfit color overrides from Smart Character Variation System */
+  outfitColorOverride?: {
+    topColor: string;
+    topShade: string;
+    topHighlight: string;
+    bottomColor?: string;
+    accentColor?: string;
+  };
+  shoeColorOverride?: string;
+  heightVariance?: number;
+  torsoWidthVariance?: number;
+  eyeSizeScale?: number;
+  browThicknessScale?: number;
   /** Animation phase in radians for walk/run/idle breathing */
   animTime?: number;
   /** Total height of a standard 1.0x character in pixels */
@@ -45,7 +72,7 @@ export interface CharacterRenderParams {
   headLookY?: number;
   /** Override seat height relative to baseHeight (default ~0.27) */
   seatHeightRatio?: number;
-  /** Live talking mouth animation toggle */
+  /** Live talking mouth animation toggle (preserves active expression!) */
   isTalking?: boolean;
   /** Force eyes closed for blink testing */
   forceBlink?: boolean;
@@ -755,6 +782,60 @@ function drawTaperedLash(
   ctx.fill();
 }
 
+function splitQuadBezier(
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x1: number,
+  y1: number,
+  t: number
+): {
+  mx: number;
+  my: number;
+  ex: number;
+  ey: number;
+  tx: number;
+  ty: number;
+} {
+  const x01 = lerp(x0, cx, t);
+  const y01 = lerp(y0, cy, t);
+  const x12 = lerp(cx, x1, t);
+  const y12 = lerp(cy, y1, t);
+  const ex = lerp(x01, x12, t);
+  const ey = lerp(y01, y12, t);
+  const dx = x12 - x01;
+  const dy = y12 - y01;
+  const len = Math.hypot(dx, dy) || 1;
+  return { mx: x01, my: y01, ex, ey, tx: dx / len, ty: dy / len };
+}
+
+function drawCuffBand(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tx: number,
+  ty: number,
+  halfWidth: number,
+  thickness: number,
+  fillColor: string,
+  outlineColor: string,
+  outlineWidth: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(ty, tx));
+  ctx.fillStyle = fillColor;
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = outlineWidth;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.roundRect(-thickness * 0.5, -halfWidth, thickness, halfWidth * 2, Math.min(2.5, thickness * 0.35));
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawFace(
   ctx: CanvasRenderingContext2D,
   arch: CharacterArchetype,
@@ -770,9 +851,25 @@ function drawFace(
   lookY: number,
   blinkAmt: number,
   isTalking: boolean,
-  animTime: number
+  animTime: number,
+  eyeSizeScale: number,
+  browThicknessScale: number,
+  layer: 'full' | 'base' | 'brows' | 'fx' = 'full'
 ): void {
   if (angle === 'back') return;
+  const drawBase = layer === 'full' || layer === 'base';
+  const drawBrows = layer === 'full' || layer === 'brows';
+  const drawFx = layer === 'full' || layer === 'fx';
+
+  // Normalize legacy aliases cleanly
+  const exp: CharacterExpression =
+    expression === 'bahagia'
+      ? 'senang'
+      : expression === 'panik'
+      ? 'takut'
+      : expression === 'tertawa'
+      ? 'senang'
+      : expression;
 
   const shiftX =
     angle === 'three_quarter' ? rx * 0.22 : angle === 'side' ? rx * 0.52 : 0;
@@ -790,10 +887,10 @@ function drawFace(
     angle === 'side'
       ? 0
       : rx * (isFemaleLid ? 0.34 : 0.35) * (arch.eyeSpacing / 0.31) * (angle === 'three_quarter' ? 0.82 : 1);
-  const eyeY = faceY - ry * 0.02;
+  const eyeY = faceY - ry * 0.01;
 
-  // Base eye width scaled cleanly from head rx to match both reference illustrations
-  const eyeW = rx * (isFemaleLid ? 0.19 : isChildOpen ? 0.20 : 0.195) * arch.eyeSize;
+  // Base eye width scaled cleanly from head rx
+  const eyeW = rx * (isFemaleLid ? 0.19 : isChildOpen ? 0.20 : 0.195) * arch.eyeSize * eyeSizeScale;
   const lidSpan = eyeW * (isFemaleLid ? 1.18 : 1.24);
   const lidThick = Math.max(2.0, headOutlineW * (isFemaleLid ? 0.88 : isMaleLid ? 0.94 : 0.82));
 
@@ -803,128 +900,248 @@ function drawFace(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Per-expression modifiers affecting integrated lids, eye opening, separate female brows, and mouth
+  // Per-expression dynamic parameters for integrated lids, dynamic eyebrows, and emotion fx
   let leftLidTilt = arch.browTilt;
   let rightLidTilt = -arch.browTilt;
-  let lidDrop = 0; // positive = lower lid (sleepy/annoyed), negative = higher lid (surprised)
+  let lidDrop = 0;
   let eyeDepthScale = 1.0;
   let browLift = 0;
   let leftBrowTilt = 0;
   let rightBrowTilt = 0;
+  let browAlpha = arch.hasSeparateBrows ? 1.0 : 0.0; // Male dynamic brows appear/hide per expression!
+  let browArch = isFemaleLid ? 0.095 : 0.04;
+  let leftBrowExtraLift = 0;
+  let rightBrowExtraLift = 0;
   let wideRing = false;
+  let mildWide = false;
   let happyArc = false;
-  let pupilScale = 0.56;
+  let sleepyArc = false;
+  let squeezedCry = false;
+  let pupilScale = 0.44;
   let showSweat = false;
-  let showTear = false;
+  let showTearDrop = false;
+  let showTearStreams = false;
   let showBlush = false;
+  let showBlushHash = false;
+  let showShockRays = false;
+  let showMildShock = false;
+  let showZzz = false;
+  let showQuestion = false;
+  let showPuff = false;
+  let eyeGazeShiftX = 0;
 
-  switch (expression) {
+  switch (exp) {
     case 'netral':
+      // Male Normal: crisp flat lid, neutral compact mouth, hidden dynamic brows
+      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.0;
       break;
-    case 'bahagia':
-      lidDrop = -ry * 0.025;
-      browLift = -ry * 0.055;
-      leftBrowTilt = -0.14;
-      rightBrowTilt = 0.14;
-      eyeDepthScale = 0.92;
+    case 'senyum_tipis':
+      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.42;
+      browLift = -ry * 0.025;
+      browArch = isFemaleLid ? 0.1 : 0.05;
+      lidDrop = -ry * 0.015;
+      eyeDepthScale = 0.96;
+      break;
+    case 'senang':
+      happyArc = true;
+      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.92;
+      browLift = -ry * 0.065;
+      browArch = 0.085;
+      leftBrowTilt = -0.1;
+      rightBrowTilt = 0.1;
       showBlush = true;
       break;
-    case 'sedih':
-      lidDrop = ry * 0.02;
-      leftLidTilt = -0.34;
-      rightLidTilt = 0.34;
-      browLift = -ry * 0.02;
-      leftBrowTilt = -0.36;
-      rightBrowTilt = 0.36;
-      eyeDepthScale = 0.86;
-      showTear = true;
-      break;
     case 'marah':
-      lidDrop = ry * 0.045;
-      leftLidTilt = 0.38;
-      rightLidTilt = -0.38;
-      browLift = ry * 0.075;
-      leftBrowTilt = 0.42;
-      rightBrowTilt = -0.42;
-      eyeDepthScale = 0.82;
+      browAlpha = 1.0;
+      browLift = ry * 0.055;
+      browArch = -0.02;
+      leftBrowTilt = 0.46;
+      rightBrowTilt = -0.46;
+      lidDrop = ry * 0.04;
+      leftLidTilt = 0.34;
+      rightLidTilt = -0.34;
+      eyeDepthScale = 0.78;
       break;
-    case 'kesal':
-      lidDrop = ry * 0.075;
-      leftLidTilt = 0.14;
-      rightLidTilt = -0.06;
-      browLift = ry * 0.045;
-      leftBrowTilt = 0.22;
-      rightBrowTilt = -0.12;
-      eyeDepthScale = 0.65;
-      break;
-    case 'takut':
-      wideRing = true;
-      pupilScale = 0.46;
-      browLift = -ry * 0.12;
-      leftBrowTilt = -0.32;
-      rightBrowTilt = 0.32;
-      showSweat = true;
+    case 'sedih':
+      browAlpha = 1.0;
+      browLift = -ry * 0.02;
+      browArch = 0.03;
+      leftBrowTilt = -0.38;
+      rightBrowTilt = 0.38;
+      lidDrop = ry * 0.025;
+      leftLidTilt = -0.3;
+      rightLidTilt = 0.3;
+      eyeDepthScale = 0.86;
+      showTearDrop = true;
       break;
     case 'terkejut':
       wideRing = true;
-      pupilScale = 0.5;
-      browLift = -ry * 0.15;
-      leftBrowTilt = -0.05;
-      rightBrowTilt = 0.05;
+      pupilScale = 0.34;
+      browAlpha = 1.0;
+      browLift = -ry * 0.16;
+      browArch = 0.1;
+      leftBrowTilt = -0.06;
+      rightBrowTilt = 0.06;
+      showShockRays = true;
       break;
-    case 'bingung':
-      leftLidTilt = -0.16;
-      rightLidTilt = 0.14;
-      browLift = -ry * 0.03;
-      leftBrowTilt = -0.32;
-      rightBrowTilt = 0.18;
-      break;
-    case 'mengantuk':
-      lidDrop = ry * 0.11;
-      eyeDepthScale = 0.46;
-      browLift = ry * 0.035;
+    case 'kaget_ringan':
+      mildWide = true;
+      pupilScale = 0.44;
+      browAlpha = 1.0;
+      browLift = -ry * 0.1;
+      browArch = 0.075;
       leftBrowTilt = -0.08;
       rightBrowTilt = 0.08;
+      showMildShock = true;
       break;
-    case 'panik':
+    case 'berbicara':
+      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.72;
+      browLift = -ry * 0.055;
+      browArch = 0.065;
+      eyeDepthScale = 1.0;
+      break;
+    case 'takut':
       wideRing = true;
-      pupilScale = 0.36;
-      browLift = -ry * 0.14;
-      leftBrowTilt = -0.38;
-      rightBrowTilt = 0.38;
+      pupilScale = 0.32;
+      browAlpha = 1.0;
+      browLift = -ry * 0.12;
+      browArch = 0.04;
+      leftBrowTilt = -0.36;
+      rightBrowTilt = 0.36;
       showSweat = true;
       break;
-    case 'tertawa':
-      happyArc = true;
-      browLift = -ry * 0.085;
-      leftBrowTilt = -0.18;
-      rightBrowTilt = 0.18;
+    case 'kesal':
+      browAlpha = 1.0;
+      browLift = ry * 0.035;
+      browArch = 0.01;
+      leftBrowTilt = 0.22;
+      rightBrowTilt = -0.14;
+      lidDrop = ry * 0.08;
+      leftLidTilt = 0.14;
+      rightLidTilt = -0.08;
+      eyeDepthScale = 0.62;
+      showPuff = true;
+      break;
+    case 'mengantuk':
+      sleepyArc = true;
+      browAlpha = arch.hasSeparateBrows ? 0.9 : 0.52;
+      browLift = ry * 0.025;
+      browArch = 0.02;
+      leftBrowTilt = -0.14;
+      rightBrowTilt = 0.14;
+      showZzz = true;
+      break;
+    case 'malu':
+      browAlpha = 1.0;
+      browLift = -ry * 0.02;
+      browArch = 0.04;
+      leftBrowTilt = -0.28;
+      rightBrowTilt = 0.28;
+      lidDrop = ry * 0.03;
+      eyeDepthScale = 0.88;
+      eyeGazeShiftX = rx * 0.05;
       showBlush = true;
+      showBlushHash = true;
+      break;
+    case 'bingung':
+      browAlpha = 1.0;
+      browLift = -ry * 0.04;
+      leftBrowExtraLift = -ry * 0.09;
+      rightBrowExtraLift = ry * 0.035;
+      leftBrowTilt = -0.34;
+      rightBrowTilt = 0.2;
+      leftLidTilt = -0.16;
+      rightLidTilt = 0.14;
+      showQuestion = true;
+      break;
+    case 'sinis':
+      browAlpha = 1.0;
+      browLift = ry * 0.03;
+      leftBrowExtraLift = ry * 0.02;
+      rightBrowExtraLift = -ry * 0.05;
+      leftBrowTilt = 0.24;
+      rightBrowTilt = -0.22;
+      lidDrop = ry * 0.075;
+      leftLidTilt = 0.2;
+      rightLidTilt = -0.12;
+      eyeDepthScale = 0.62;
+      eyeGazeShiftX = rx * 0.035;
+      break;
+    case 'menangis':
+      squeezedCry = true;
+      browAlpha = 1.0;
+      browLift = -ry * 0.015;
+      leftBrowTilt = -0.44;
+      rightBrowTilt = 0.44;
+      showTearStreams = true;
       break;
   }
+
+  // Subtle organic talk animation preserves active emotion!
+  const effectiveTalking = isTalking || exp === 'berbicara';
+  const talkWave = effectiveTalking
+    ? clamp(Math.sin(animTime * 11.5) * 0.58 + Math.sin(animTime * 19.3) * 0.42, 0.05, 1)
+    : 0;
 
   const eyePositions: number[] =
     angle === 'side' ? [faceX + rx * 0.08] : [faceX - eyeSpread, faceX + eyeSpread];
 
-  // Subtle soft cheek blush on happy / laughing expressions
+  const browBaseY = eyeY - ry * (isFemaleLid ? 0.26 : 0.24) + browLift;
+
+  if (drawBase) {
+  // Soft cheek blush & bashful hash lines
   if (showBlush) {
-    ctx.fillStyle = 'rgba(232, 134, 118, 0.28)';
+    ctx.fillStyle = 'rgba(232, 134, 118, 0.34)';
     eyePositions.forEach((ex, idx) => {
       const sideDir = angle === 'side' ? 1 : idx === 0 ? -1 : 1;
+      const bx = ex + sideDir * rx * 0.11;
+      const by = eyeY + ry * 0.24;
       ctx.beginPath();
-      ctx.ellipse(ex + sideDir * rx * 0.09, eyeY + ry * 0.24, rx * 0.11, ry * 0.055, 0, 0, Math.PI * 2);
+      ctx.ellipse(bx, by, rx * 0.13, ry * 0.065, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (showBlushHash) {
+        ctx.strokeStyle = 'rgba(214, 92, 86, 0.62)';
+        ctx.lineWidth = Math.max(1.1, headOutlineW * 0.34);
+        [-0.06, 0, 0.06].forEach((ox) => {
+          ctx.beginPath();
+          ctx.moveTo(bx + rx * ox - 2, by + ry * 0.03);
+          ctx.lineTo(bx + rx * ox + 2.5, by - ry * 0.035);
+          ctx.stroke();
+        });
+      }
+    });
+    ctx.fillStyle = V2_PALETTE.eye;
+    ctx.strokeStyle = V2_PALETTE.eye;
+  }
+
+  // Waterfall tear streams for Menangis
+  if (showTearStreams) {
+    eyePositions.forEach((ex) => {
+      const streamW = Math.max(3.5, eyeW * 0.46);
+      const grad = ctx.createLinearGradient(ex, eyeY + ry * 0.08, ex, eyeY + ry * 0.62);
+      grad.addColorStop(0, 'rgba(126, 200, 240, 0.92)');
+      grad.addColorStop(0.75, 'rgba(126, 200, 240, 0.68)');
+      grad.addColorStop(1, 'rgba(126, 200, 240, 0)');
+      ctx.fillStyle = grad;
+      const wave = Math.sin(animTime * 9 + ex) * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(ex - streamW * 0.5, eyeY + ry * 0.06);
+      ctx.quadraticCurveTo(ex - streamW * 0.58 + wave, eyeY + ry * 0.36, ex - streamW * 0.45, eyeY + ry * 0.62);
+      ctx.lineTo(ex + streamW * 0.45, eyeY + ry * 0.62);
+      ctx.quadraticCurveTo(ex + streamW * 0.58 + wave, eyeY + ry * 0.36, ex + streamW * 0.5, eyeY + ry * 0.06);
+      ctx.closePath();
       ctx.fill();
     });
     ctx.fillStyle = V2_PALETTE.eye;
   }
 
-  // Draw eyes with INTEGRATED upper eyelids (lid fused directly to eye, matching References 1 & 2)
+  // Draw eyes with integrated upper eyelids (keeping female style 100% preserved!)
   const isBlinking = blinkAmt > 0.65;
-  eyePositions.forEach((ex, idx) => {
+  eyePositions.forEach((exBase, idx) => {
+    const ex = exBase + eyeGazeShiftX;
     const outerDir = angle === 'side' ? 1 : idx === 0 ? -1 : 1;
     const lidTilt = idx === 0 ? leftLidTilt : rightLidTilt;
 
-    // Helper for tapered feminine lashes attached directly to the outer tip of the eyelid
     const drawOuterLashes = (tipX: number, tipY: number, closed: boolean) => {
       if (!isSweepingLash && !isShortLash) return;
       const scale = isSweepingLash ? 1.0 : 0.68;
@@ -953,7 +1170,6 @@ function drawFace(
           V2_PALETTE.eye
         );
       } else {
-        // Primary sweeping wing matching Reference 2
         drawTaperedLash(
           ctx,
           tipX - outerDir * eyeW * 0.22,
@@ -965,7 +1181,6 @@ function drawFace(
           lw * 1.05,
           V2_PALETTE.eye
         );
-        // Secondary crisp shorter upper lash tick
         drawTaperedLash(
           ctx,
           tipX - outerDir * eyeW * 0.34,
@@ -980,18 +1195,39 @@ function drawFace(
       }
     };
 
-    if (isBlinking || happyArc) {
+    if (squeezedCry) {
+      // Tightly squeezed `> <` crying eyes
+      ctx.strokeStyle = V2_PALETTE.eye;
+      ctx.lineWidth = lidThick * 0.95;
+      ctx.beginPath();
+      if (idx === 0) {
+        ctx.moveTo(ex - lidSpan * 0.7, eyeY - ry * 0.06);
+        ctx.lineTo(ex + lidSpan * 0.55, eyeY + ry * 0.02);
+        ctx.lineTo(ex - lidSpan * 0.7, eyeY + ry * 0.1);
+      } else {
+        ctx.moveTo(ex + lidSpan * 0.7, eyeY - ry * 0.06);
+        ctx.lineTo(ex - lidSpan * 0.55, eyeY + ry * 0.02);
+        ctx.lineTo(ex + lidSpan * 0.7, eyeY + ry * 0.1);
+      }
+      ctx.stroke();
+      return;
+    }
+
+    if (isBlinking || happyArc || sleepyArc) {
       ctx.strokeStyle = V2_PALETTE.eye;
       ctx.lineWidth = lidThick;
       ctx.beginPath();
       if (happyArc) {
-        // Upward joyful closed arc
-        ctx.moveTo(ex - lidSpan * 0.9, eyeY + ry * 0.03);
-        ctx.quadraticCurveTo(ex, eyeY - ry * 0.11, ex + lidSpan * 0.9, eyeY + ry * 0.03);
+        ctx.moveTo(ex - lidSpan * 0.88, eyeY + ry * 0.04);
+        ctx.quadraticCurveTo(ex, eyeY - ry * 0.12, ex + lidSpan * 0.88, eyeY + ry * 0.04);
         ctx.stroke();
-        drawOuterLashes(ex + outerDir * lidSpan * 0.88, eyeY + ry * 0.025, true);
+        drawOuterLashes(ex + outerDir * lidSpan * 0.86, eyeY + ry * 0.03, true);
+      } else if (sleepyArc) {
+        ctx.moveTo(ex - lidSpan * 0.88, eyeY + ry * 0.01);
+        ctx.quadraticCurveTo(ex, eyeY + ry * 0.13, ex + lidSpan * 0.88, eyeY + ry * 0.01);
+        ctx.stroke();
+        drawOuterLashes(ex + outerDir * lidSpan * 0.86, eyeY + ry * 0.01, true);
       } else {
-        // Smooth closed blinking eyelid line
         ctx.moveTo(ex - lidSpan * 0.95, eyeY + ry * 0.035);
         ctx.quadraticCurveTo(ex, eyeY + ry * (isFemaleLid ? 0.085 : 0.065), ex + lidSpan * 0.95, eyeY + ry * 0.035);
         ctx.stroke();
@@ -1000,10 +1236,9 @@ function drawFace(
       return;
     }
 
-    if (wideRing) {
-      // Scared / surprised / panic wide open expressive eyes
-      const wrx = eyeW * 0.92;
-      const wry = ry * (expression === 'panik' ? 0.185 : 0.165);
+    if (wideRing || mildWide) {
+      const wrx = eyeW * (mildWide ? 0.84 : 0.94);
+      const wry = ry * (mildWide ? 0.145 : 0.175);
       ctx.fillStyle = '#FFFFFF';
       ctx.strokeStyle = V2_PALETTE.eye;
       ctx.lineWidth = Math.max(1.8, headOutlineW * 0.68);
@@ -1012,28 +1247,28 @@ function drawFace(
       ctx.fill();
       ctx.stroke();
 
-      // Solid dark pupil reacting to look direction
       ctx.fillStyle = V2_PALETTE.eye;
       ctx.beginPath();
       ctx.arc(
         ex + lookX * wrx * 0.25,
         eyeY + lookY * wry * 0.25,
-        Math.max(2.0, wrx * pupilScale),
+        Math.max(1.8, wrx * pupilScale),
         0,
         Math.PI * 2
       );
       ctx.fill();
 
-      // Integrated lifted upper eyelid crest & lashes on wide eyes
-      ctx.strokeStyle = V2_PALETTE.eye;
-      ctx.lineWidth = lidThick * 0.92;
-      ctx.beginPath();
-      ctx.moveTo(ex - lidSpan * 0.95, eyeY - wry * 0.72);
-      ctx.quadraticCurveTo(ex, eyeY - wry * 1.24, ex + lidSpan * 0.95, eyeY - wry * 0.72);
-      ctx.stroke();
-      drawOuterLashes(ex + outerDir * lidSpan * 0.92, eyeY - wry * 0.76, false);
+      // Integrated lifted upper eyelid crest & feminine lashes
+      if (isFemaleLid) {
+        ctx.strokeStyle = V2_PALETTE.eye;
+        ctx.lineWidth = lidThick * 0.92;
+        ctx.beginPath();
+        ctx.moveTo(ex - lidSpan * 0.95, eyeY - wry * 0.72);
+        ctx.quadraticCurveTo(ex, eyeY - wry * 1.24, ex + lidSpan * 0.95, eyeY - wry * 0.72);
+        ctx.stroke();
+        drawOuterLashes(ex + outerDir * lidSpan * 0.92, eyeY - wry * 0.76, false);
+      }
     } else {
-      // Solid rounded-bottom dark eye fused straight into the upper eyelid bar
       const eyeHalfW = eyeW * (isFemaleLid ? 0.62 : isChildOpen ? 0.68 : isNeutralSoft ? 0.62 : 0.64);
       const eyeDepth =
         ry *
@@ -1048,7 +1283,7 @@ function drawFace(
       const rightTipY = lidCenterY + (isFemaleLid ? ry * 0.055 : ry * 0.036) + dyTilt;
       const peakY = lidCenterY - (isFemaleLid ? ry * 0.052 : isChildOpen ? ry * 0.068 : ry * 0.032);
 
-      // 1. Solid dark rounded-bottom eye clipped seamlessly below the exact eyelid Bezier curve
+      // 1. Clipped solid rounded-bottom dark eye
       ctx.save();
       ctx.beginPath();
       if (isFemaleLid) {
@@ -1094,7 +1329,6 @@ function drawFace(
       ctx.closePath();
       ctx.fill();
 
-      // Tiny restrained glint ONLY on innocent child eyes so male & female stay pure to References 1 & 2
       if (isChildOpen && eyeDepth > 3.2) {
         ctx.fillStyle = 'rgba(255, 250, 240, 0.78)';
         ctx.beginPath();
@@ -1103,7 +1337,7 @@ function drawFace(
       }
       ctx.restore();
 
-      // 2. Bold fused upper eyelid arc (thick crisp rounded stroke matching References 1 & 2)
+      // 2. Bold fused upper eyelid arc
       ctx.strokeStyle = V2_PALETTE.eye;
       ctx.lineWidth = lidThick;
       ctx.beginPath();
@@ -1120,7 +1354,7 @@ function drawFace(
       }
       ctx.stroke();
 
-      // 3. Tapered sweeping eyelashes ONLY for female archetypes (fused straight onto outer lid end)
+      // 3. Tapered sweeping lashes for female archetypes only
       if (isFemaleLid) {
         const tipX = outerDir < 0 ? leftTipX + lidSpan * 0.04 : rightTipX - lidSpan * 0.04;
         const tipY = outerDir < 0 ? leftTipY : rightTipY;
@@ -1129,15 +1363,15 @@ function drawFace(
     }
 
     // Small tear droplet on sad expression
-    if (showTear && idx === (angle === 'side' ? 0 : 1)) {
+    if (showTearDrop && idx === (angle === 'side' ? 0 : 1)) {
       ctx.fillStyle = '#89C4E8';
       ctx.beginPath();
-      ctx.arc(ex + outerDir * eyeW * 0.42, eyeY + ry * 0.22, Math.max(1.8, eyeW * 0.22), 0, Math.PI * 2);
+      ctx.arc(ex + outerDir * eyeW * 0.42, eyeY + ry * 0.2, Math.max(1.8, eyeW * 0.22), 0, Math.PI * 2);
       ctx.fill();
     }
   });
 
-  // Glasses for senior characters (clean thin wire frames)
+  // Senior wire glasses
   if (arch.glasses) {
     ctx.strokeStyle = '#5D4C3E';
     ctx.lineWidth = Math.max(1.2, lineW * 0.65);
@@ -1155,67 +1389,88 @@ function drawFace(
     }
   }
 
-  // Separate thin arched eyebrows — STRICTLY ONLY for female archetypes (arch.hasSeparateBrows === true)
-  const browBaseY = eyeY - ry * 0.26 + browLift;
-  if (arch.hasSeparateBrows) {
-    const browSpan = eyeW * 1.05;
-    const browThick = Math.max(1.2, headOutlineW * 0.48 * (arch.browThickness / 0.6));
+  } // end if (drawBase) pre-brow block
+
+  // DYNAMIC EYEBROWS:
+  // - Female: always visible, thin graceful arches (100% preserved!)
+  // - Male: dynamically appear, hide, lift, drop, furrow & slant per expression!
+  if (drawBrows && browAlpha > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = browAlpha;
+    const browSpan = eyeW * (isFemaleLid ? 1.05 : 1.08);
+    const baseThick = isFemaleLid
+      ? headOutlineW * 0.48 * (arch.browThickness / 0.6)
+      : headOutlineW * 0.72 * (arch.browThickness / 1.0);
+    const browThick = Math.max(1.2, baseThick * browThicknessScale);
     ctx.strokeStyle = V2_PALETTE.eye;
     ctx.lineWidth = browThick;
+    ctx.lineCap = 'round';
     eyePositions.forEach((ex, idx) => {
       const tilt = idx === 0 ? leftBrowTilt : rightBrowTilt;
-      const isRaised = expression === 'bingung' && idx === 0 ? -ry * 0.075 : 0;
-      const by = browBaseY + isRaised;
-      const archH = ry * 0.095;
+      const extraY = idx === 0 ? leftBrowExtraLift : rightBrowExtraLift;
+      const by = browBaseY + extraY;
+      const archH = ry * browArch;
       ctx.beginPath();
-      ctx.moveTo(ex - browSpan, by + Math.sin(tilt) * browSpan * 0.42 + archH * 0.25);
-      ctx.quadraticCurveTo(ex, by - archH, ex + browSpan, by - Math.sin(tilt) * browSpan * 0.42 + archH * 0.25);
+      ctx.moveTo(ex - browSpan, by + Math.sin(tilt) * browSpan * 0.48 + archH * 0.25);
+      ctx.quadraticCurveTo(ex, by - archH, ex + browSpan, by - Math.sin(tilt) * browSpan * 0.48 + archH * 0.25);
       ctx.stroke();
     });
+    ctx.restore();
   }
 
-  // Nose intentionally omitted across all archetypes per reference standard
-
-  // Mouth — exact neutral silhouettes from References 1 & 2, animated for talking & all 11 expressions
+  // Mouth — synced with emotion AND talking wave (talking NEVER erases emotion!)
+  if (drawBase) {
   const mouthY = faceY + ry * 0.37;
   const mouthW = rx * 0.21 * arch.mouthWidth * (angle === 'side' ? 0.64 : 1);
   const isFeminineMouth = arch.mouthStyle === 'feminine';
   const isChildMouth = arch.mouthStyle === 'child_innocent';
 
-  // Organic speech mouth aperture when isTalking toggle is enabled
-  const talkWave = isTalking
-    ? clamp(Math.sin(animTime * 11.5) * 0.62 + Math.sin(animTime * 19.3) * 0.38, 0, 1)
-    : 0;
-
   ctx.strokeStyle = V2_PALETTE.eye;
   ctx.lineWidth = Math.max(1.6, headOutlineW * (isFeminineMouth ? 0.56 : 0.72));
   ctx.fillStyle = V2_PALETTE.eye;
 
-  if (talkWave > 0.14 && expression !== 'tertawa' && expression !== 'terkejut' && expression !== 'panik') {
-    const openH = ry * (0.045 + talkWave * 0.13);
-    const openW = mouthW * (0.58 + talkWave * 0.26);
+  if (talkWave > 0.14) {
+    // Emotion-preserving live speech mouth!
+    const openH = ry * (0.045 + talkWave * (exp === 'marah' || exp === 'menangis' ? 0.145 : 0.115));
+    const openW = mouthW * (0.58 + talkWave * 0.24);
     ctx.beginPath();
-    ctx.ellipse(faceX, mouthY + ry * 0.02, openW, openH, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#3C1E1C';
-    ctx.fill();
-    ctx.stroke();
-    if (talkWave > 0.42) {
-      ctx.fillStyle = '#CF6B67';
-      ctx.beginPath();
-      ctx.ellipse(faceX, mouthY + ry * 0.02 + openH * 0.4, openW * 0.54, openH * 0.38, 0, 0, Math.PI * 2);
+    if (exp === 'marah') {
+      ctx.moveTo(faceX - openW * 1.1, mouthY + openH * 0.4);
+      ctx.quadraticCurveTo(faceX, mouthY - openH * 0.8, faceX + openW * 1.1, mouthY + openH * 0.4);
+      ctx.quadraticCurveTo(faceX, mouthY + openH * 1.15, faceX - openW * 1.1, mouthY + openH * 0.4);
+      ctx.closePath();
+      ctx.fillStyle = '#3C1E1C';
       ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(faceX - openW * 0.55, mouthY - openH * 0.16, openW * 1.1, openH * 0.26);
+    } else if (exp === 'sedih' || exp === 'menangis' || exp === 'takut') {
+      ctx.ellipse(faceX, mouthY + ry * 0.04, openW * 0.86, openH * 0.85, 0, Math.PI, Math.PI * 2);
+      ctx.quadraticCurveTo(faceX, mouthY + openH * 0.9, faceX - openW * 0.86, mouthY + ry * 0.04);
+      ctx.fillStyle = '#3C1E1C';
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.ellipse(faceX, mouthY + ry * 0.02, openW, openH, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#3C1E1C';
+      ctx.fill();
+      ctx.stroke();
+      if (talkWave > 0.36) {
+        ctx.fillStyle = '#CF6B67';
+        ctx.beginPath();
+        ctx.ellipse(faceX, mouthY + ry * 0.02 + openH * 0.42, openW * 0.54, openH * 0.38, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   } else {
     ctx.beginPath();
-    switch (expression) {
+    switch (exp) {
       case 'netral':
         if (isFeminineMouth) {
-          // Reference 2: delicate slim upward-curved smile arc
           ctx.moveTo(faceX - mouthW * 0.56, mouthY - ry * 0.012);
           ctx.quadraticCurveTo(faceX, mouthY + ry * 0.056, faceX + mouthW * 0.56, mouthY - ry * 0.012);
           ctx.stroke();
         } else if (isChildMouth) {
-          // Compact sweet soft smile for children
           ctx.moveTo(faceX - mouthW * 0.48, mouthY);
           ctx.quadraticCurveTo(faceX, mouthY + ry * 0.052, faceX + mouthW * 0.48, mouthY);
           ctx.stroke();
@@ -1224,7 +1479,7 @@ function drawFace(
           ctx.quadraticCurveTo(faceX, mouthY + ry * 0.024, faceX + mouthW * 0.56, mouthY + ry * 0.01);
           ctx.stroke();
         } else {
-          // Reference 1: compact solid dark half-moon / D-arch (flat bottom, arched dark top)
+          // Reference 1 / A: crisp compact neutral line/half-moon
           ctx.fillStyle = V2_PALETTE.eye;
           ctx.moveTo(faceX - mouthW * 0.58, mouthY + ry * 0.032);
           ctx.quadraticCurveTo(faceX, mouthY - ry * 0.068, faceX + mouthW * 0.58, mouthY + ry * 0.032);
@@ -1232,10 +1487,24 @@ function drawFace(
           ctx.fill();
         }
         break;
-      case 'bahagia':
-        ctx.moveTo(faceX - mouthW * (isFeminineMouth ? 0.78 : 0.85), mouthY - ry * 0.03);
-        ctx.quadraticCurveTo(faceX, mouthY + ry * (isFeminineMouth ? 0.19 : 0.17), faceX + mouthW * (isFeminineMouth ? 0.78 : 0.85), mouthY - ry * 0.03);
+      case 'senyum_tipis':
+        ctx.moveTo(faceX - mouthW * 0.6, mouthY - ry * 0.01);
+        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.072, faceX + mouthW * 0.6, mouthY - ry * 0.01);
         ctx.stroke();
+        break;
+      case 'senang':
+        ctx.fillStyle = '#3C1E1C';
+        ctx.moveTo(faceX - mouthW * 0.92, mouthY - ry * 0.03);
+        ctx.lineTo(faceX + mouthW * 0.92, mouthY - ry * 0.03);
+        ctx.quadraticCurveTo(faceX + mouthW * 0.72, mouthY + ry * 0.25, faceX, mouthY + ry * 0.25);
+        ctx.quadraticCurveTo(faceX - mouthW * 0.72, mouthY + ry * 0.25, faceX - mouthW * 0.92, mouthY - ry * 0.03);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#CF6B67';
+        ctx.beginPath();
+        ctx.ellipse(faceX, mouthY + ry * 0.16, mouthW * 0.44, ry * 0.075, 0, 0, Math.PI * 2);
+        ctx.fill();
         break;
       case 'sedih':
         ctx.moveTo(faceX - mouthW * 0.78, mouthY + ry * 0.09);
@@ -1243,69 +1512,75 @@ function drawFace(
         ctx.stroke();
         break;
       case 'marah':
-        ctx.moveTo(faceX - mouthW * 0.82, mouthY + ry * 0.09);
-        ctx.quadraticCurveTo(faceX, mouthY - ry * 0.14, faceX + mouthW * 0.82, mouthY + ry * 0.09);
+        ctx.moveTo(faceX - mouthW * 0.88, mouthY + ry * 0.11);
+        ctx.quadraticCurveTo(faceX, mouthY - ry * 0.14, faceX + mouthW * 0.88, mouthY + ry * 0.11);
         ctx.closePath();
         ctx.fillStyle = '#FFFFFF';
         ctx.fill();
         ctx.stroke();
         break;
       case 'kesal':
-        ctx.moveTo(faceX - mouthW * 0.68, mouthY + ry * 0.04);
-        ctx.lineTo(faceX + mouthW * 0.68, mouthY - ry * 0.03);
+        ctx.moveTo(faceX - mouthW * 0.56, mouthY + ry * 0.03);
+        ctx.lineTo(faceX + mouthW * 0.56, mouthY - ry * 0.015);
         ctx.stroke();
         break;
       case 'takut':
-        ctx.moveTo(faceX - mouthW * 0.76, mouthY + ry * 0.045);
+        ctx.moveTo(faceX - mouthW * 0.74, mouthY + ry * 0.045);
         ctx.bezierCurveTo(
           faceX - mouthW * 0.28,
           mouthY - ry * 0.08,
           faceX + mouthW * 0.28,
           mouthY + ry * 0.15,
-          faceX + mouthW * 0.76,
+          faceX + mouthW * 0.74,
           mouthY + ry * 0.02
         );
         ctx.stroke();
         break;
       case 'terkejut':
         ctx.fillStyle = '#3C1E1C';
-        ctx.ellipse(faceX, mouthY + ry * 0.03, mouthW * 0.44, ry * 0.14, 0, 0, Math.PI * 2);
+        ctx.ellipse(faceX, mouthY + ry * 0.04, mouthW * 0.44, ry * 0.15, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         break;
+      case 'kaget_ringan':
+        ctx.fillStyle = '#3C1E1C';
+        ctx.ellipse(faceX, mouthY + ry * 0.03, mouthW * 0.28, ry * 0.09, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        break;
+      case 'malu':
+        ctx.moveTo(faceX - mouthW * 0.28, mouthY + ry * 0.02);
+        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.055, faceX + mouthW * 0.28, mouthY + ry * 0.02);
+        ctx.stroke();
+        break;
       case 'bingung':
-        ctx.moveTo(faceX - mouthW * 0.68, mouthY + ry * 0.04);
-        ctx.quadraticCurveTo(faceX - mouthW * 0.1, mouthY - ry * 0.06, faceX + mouthW * 0.62, mouthY + ry * 0.025);
+        ctx.moveTo(faceX - mouthW * 0.62, mouthY + ry * 0.045);
+        ctx.quadraticCurveTo(faceX - mouthW * 0.1, mouthY - ry * 0.055, faceX + mouthW * 0.56, mouthY + ry * 0.025);
         ctx.stroke();
         break;
       case 'mengantuk':
         ctx.fillStyle = '#3C1E1C';
-        ctx.ellipse(faceX, mouthY + ry * 0.05, mouthW * 0.34, ry * 0.11, 0, 0, Math.PI * 2);
+        ctx.ellipse(faceX, mouthY + ry * 0.045, mouthW * 0.28, ry * 0.1, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         break;
-      case 'panik':
+      case 'sinis':
+        // Sly asymmetric half-smirk
+        ctx.moveTo(faceX - mouthW * 0.52, mouthY + ry * 0.03);
+        ctx.quadraticCurveTo(faceX + mouthW * 0.22, mouthY + ry * 0.06, faceX + mouthW * 0.72, mouthY - ry * 0.08);
+        ctx.stroke();
+        break;
+      case 'menangis':
         ctx.fillStyle = '#3C1E1C';
-        ctx.moveTo(faceX - mouthW * 0.85, mouthY + ry * 0.14);
-        ctx.quadraticCurveTo(faceX, mouthY - ry * 0.14, faceX + mouthW * 0.85, mouthY + ry * 0.14);
-        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.26, faceX - mouthW * 0.85, mouthY + ry * 0.14);
+        ctx.moveTo(faceX - mouthW * 0.78, mouthY + ry * 0.14);
+        ctx.quadraticCurveTo(faceX, mouthY - ry * 0.12, faceX + mouthW * 0.78, mouthY + ry * 0.14);
+        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.24, faceX - mouthW * 0.78, mouthY + ry * 0.14);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
         break;
-      case 'tertawa':
-        ctx.fillStyle = '#3C1E1C';
-        ctx.moveTo(faceX - mouthW * 1.05, mouthY - ry * 0.04);
-        ctx.lineTo(faceX + mouthW * 1.05, mouthY - ry * 0.04);
-        ctx.quadraticCurveTo(faceX + mouthW * 0.8, mouthY + ry * 0.32, faceX, mouthY + ry * 0.32);
-        ctx.quadraticCurveTo(faceX - mouthW * 0.8, mouthY + ry * 0.32, faceX - mouthW * 1.05, mouthY - ry * 0.04);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#CF6B67';
-        ctx.beginPath();
-        ctx.ellipse(faceX, mouthY + ry * 0.2, mouthW * 0.48, ry * 0.085, 0, 0, Math.PI * 2);
-        ctx.fill();
+      case 'berbicara':
+        // Handled by talkWave above
         break;
     }
   }
@@ -1344,28 +1619,107 @@ function drawFace(
     }
   }
 
-  // Sweat drop for fear / panic
+  } // end if (drawBase) mouth/wrinkles block
+
+  // --- Expressive FX markers matching Referensi A (clean 2D stickman style) ---
+  if (drawFx) {
   if (showSweat) {
-    const sx = cx + (angle === 'side' ? -rx * 0.1 : rx * 0.68);
-    const sy = cy - ry * 0.34;
-    ctx.fillStyle = '#9ED7F5';
+    [
+      [0.74, -0.26, 1.0],
+      [0.92, 0.04, 0.78],
+      [0.64, 0.14, 0.65],
+    ].forEach(([dx, dy, sc]) => {
+      const sx = cx + (angle === 'side' ? -rx * 0.12 : rx * dx);
+      const sy = cy + ry * dy + Math.sin(animTime * 6 + dx * 4) * ry * 0.03;
+      const s = ry * 0.11 * sc;
+      ctx.fillStyle = '#9ED7F5';
+      ctx.strokeStyle = V2_PALETTE.outline;
+      ctx.lineWidth = Math.max(1, lineW * 0.45);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - s * 1.1);
+      ctx.quadraticCurveTo(sx + s * 0.75, sy + s * 0.45, sx, sy + s * 0.78);
+      ctx.quadraticCurveTo(sx - s * 0.75, sy + s * 0.45, sx, sy - s * 1.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    });
+  }
+
+  if (showShockRays || showMildShock) {
+    const rays = showShockRays ? 3 : 2;
+    const baseAngle = -0.78;
+    const r0 = rx * 1.08;
+    const r1 = rx * (showShockRays ? 1.38 : 1.28);
+    ctx.strokeStyle = '#F6C453';
+    ctx.lineWidth = Math.max(2, headOutlineW * 0.9);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < rays; i++) {
+      const a = baseAngle + (i - (rays - 1) / 2) * 0.34;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+  }
+
+  if (showZzz) {
+    ctx.fillStyle = V2_PALETTE.eye;
+    ctx.textAlign = 'center';
+    const drift = Math.sin(animTime * 2.4) * ry * 0.05;
+    ctx.font = `800 ${Math.max(9, Math.round(rx * 0.34))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillText('z', cx + rx * 0.9, cy - ry * 0.62 + drift);
+    ctx.font = `800 ${Math.max(11, Math.round(rx * 0.46))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillText('Z', cx + rx * 1.14, cy - ry * 0.9 + drift * 0.7);
+  }
+
+  if (showQuestion) {
+    ctx.fillStyle = '#5E3A8C';
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(1.5, lineW * 0.8);
+    ctx.font = `900 ${Math.max(14, Math.round(rx * 0.78))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    const qy = cy - ry * 0.72 + Math.sin(animTime * 3.5) * ry * 0.04;
+    ctx.strokeText('?', cx + rx * 1.04, qy);
+    ctx.fillText('?', cx + rx * 1.04, qy);
+  }
+
+  if (showPuff) {
+    // Little white annoyance puff cloud on cheek side
+    const px = cx + rx * 0.92 + Math.sin(animTime * 6) * 2;
+    const py = cy + ry * 0.16;
+    const pr = rx * 0.13;
+    ctx.fillStyle = '#FFFFFF';
     ctx.strokeStyle = V2_PALETTE.outline;
-    ctx.lineWidth = Math.max(1, lineW * 0.5);
+    ctx.lineWidth = Math.max(1, lineW * 0.55);
     ctx.beginPath();
-    ctx.moveTo(sx, sy - ry * 0.14);
-    ctx.quadraticCurveTo(sx + rx * 0.11, sy + ry * 0.06, sx, sy + ry * 0.1);
-    ctx.quadraticCurveTo(sx - rx * 0.11, sy + ry * 0.06, sx, sy - ry * 0.14);
-    ctx.closePath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.arc(px + pr * 0.9, py - pr * 0.35, pr * 0.78, 0, Math.PI * 2);
+    ctx.arc(px + pr * 0.85, py + pr * 0.45, pr * 0.62, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
+  } // end if (drawFx)
 
   ctx.restore();
 }
 
 export function drawV2Character(ctx: CanvasRenderingContext2D, params: CharacterRenderParams): void {
   const arch = getArchetype(params.characterId);
-  const outfit = getOutfit(params.outfitId);
+  const baseOutfit = getOutfit(params.outfitId);
+  const outfit: OutfitDefinition = params.outfitColorOverride
+    ? {
+        ...baseOutfit,
+        topColor: params.outfitColorOverride.topColor,
+        topShade: params.outfitColorOverride.topShade,
+        topHighlight: params.outfitColorOverride.topHighlight,
+        bottomColor: params.outfitColorOverride.bottomColor ?? baseOutfit.bottomColor,
+        accentColor: params.outfitColorOverride.accentColor ?? baseOutfit.accentColor,
+        shoeColor: params.shoeColorOverride ?? baseOutfit.shoeColor,
+      }
+    : params.shoeColorOverride
+    ? { ...baseOutfit, shoeColor: params.shoeColorOverride }
+    : baseOutfit;
+
   const skinKey = params.skinToneOverride ?? arch.defaultSkin;
   const skin = V2_PALETTE.skin[skinKey];
   const facing = params.facing ?? 1;
@@ -1375,9 +1729,13 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   const rimColor = params.rimColor ?? 'rgba(255, 244, 215, 0.56)';
   const drawShadow = params.drawShadow ?? true;
   const seatRatio = params.seatHeightRatio ?? 0.26;
+  const activeHairId = params.hairId ?? arch.defaultHairId;
+  const activeHairColor = params.hairColor ?? arch.defaultHairColor;
+  const activeHeadwear: HeadwearId = params.headwear ?? 'none';
+  const coverage = getHeadwearCoverage(activeHeadwear, outfit.hat);
 
   // Dimensions strictly honoring PDF Section 03C proportions
-  const totalH = params.baseHeight * arch.heightScale;
+  const totalH = params.baseHeight * arch.heightScale * (params.heightVariance ?? 1);
   const headH = totalH * arch.headRatio;
   const torsoH = totalH * arch.torsoRatio;
   const legH = totalH * arch.legRatio;
@@ -1385,7 +1743,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   const headRx = headW / 2;
   const headRy = headH / 2;
   const angleWidthFactor = params.angle === 'side' ? 0.62 : params.angle === 'three_quarter' ? 0.88 : 1.0;
-  const torsoW = headW * arch.torsoWidthRatio * angleWidthFactor;
+  const torsoW = headW * arch.torsoWidthRatio * (params.torsoWidthVariance ?? 1) * angleWidthFactor;
   const limbW = clamp(headW * arch.limbWidthRatio * 1.45, 2.8, Math.max(4, totalH * 0.025));
   const handR = clamp(headW * (arch.handDiameterRatio / 2) * 1.15, 3.2, headW * 0.09);
   const outlineW = clamp(totalH * 0.0125, 1.9, 3.8);
@@ -1397,7 +1755,13 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   const blinkWave = Math.sin(animTime * 1.05 + arch.heightScale * 4.3);
   const blinkAmt = params.forceBlink ? 1 : blinkWave > 0.978 ? 1 : 0;
 
-  // Compute kinematics for standing / sitting / walking / running / stand_up
+  // Dynamic hair secondary sway motion (stronger when walking/running/waving)
+  const moveFactor =
+    params.pose === 'running' ? 1.85 : params.pose === 'walking' ? 1.15 : params.pose === 'wave' ? 0.72 : 0.35;
+  const hairSway = Math.sin(animTime * (params.pose === 'running' ? 9.5 : 3.2) + arch.heightScale) * moveFactor;
+  const hairBob = Math.cos(animTime * (params.pose === 'running' ? 11.5 : 2.2)) * moveFactor * 0.65;
+
+  // Compute kinematics for all poses including arm/wrist test poses
   let hipDrop = 0;
   let bodyLean = arch.postureLean * (params.angle === 'side' ? 1 : 0.35);
   let leftLegSwing = 0;
@@ -1411,7 +1775,6 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
 
   if (typeof params.standUpProgress === 'number') {
     const t = clamp(params.standUpProgress, 0, 1);
-    // Ease in-out with subtle forward push-off lean mid-rise
     sitAmount = 1 - (t * t * (3 - 2 * t));
     bodyLean += Math.sin(t * Math.PI) * 0.22;
   }
@@ -1517,8 +1880,70 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
 
   const makeArm = (side: -1 | 1, swing: number) => {
     const sx = side * shoulderHalf;
+
+    // Specialized arm/wrist joint test poses
+    if (params.pose === 'elbow_bend') {
+      if (side === 1) {
+        return {
+          sx,
+          sy: shoulderY,
+          ex: sx + torsoW * 0.36,
+          ey: shoulderY + armLen * 0.38,
+          hx: sx + torsoW * 0.14,
+          hy: shoulderY + armLen * 0.08,
+        };
+      }
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx - torsoW * 0.42,
+        ey: shoulderY + armLen * 0.44,
+        hx: sx - torsoW * 0.14,
+        hy: shoulderY + armLen * 0.62,
+      };
+    }
+
+    if (params.pose === 'raise_hand') {
+      if (side === 1) {
+        return {
+          sx,
+          sy: shoulderY,
+          ex: sx + torsoW * 0.24,
+          ey: shoulderY - armLen * 0.42,
+          hx: sx + torsoW * 0.28,
+          hy: shoulderY - armLen * 0.88,
+        };
+      }
+    }
+
+    if (params.pose === 'wave') {
+      if (side === 1) {
+        const waveOsc = Math.sin(animTime * 8.5) * torsoW * 0.22;
+        return {
+          sx,
+          sy: shoulderY,
+          ex: sx + torsoW * 0.42,
+          ey: shoulderY - armLen * 0.16,
+          hx: sx + torsoW * 0.56 + waveOsc,
+          hy: shoulderY - armLen * 0.68,
+        };
+      }
+    }
+
+    if (params.pose === 'hold_item') {
+      if (side === 1) {
+        return {
+          sx,
+          sy: shoulderY,
+          ex: sx + torsoW * 0.34,
+          ey: shoulderY + armLen * 0.4,
+          hx: sx + torsoW * 0.52,
+          hy: shoulderY + armLen * 0.22,
+        };
+      }
+    }
+
     if (sitAmount > 0.01) {
-      // Hands resting naturally on lap / bed edge
       const restEx = sx + side * torsoW * 0.22;
       const restEy = shoulderY + armLen * 0.48;
       const restHx = params.angle === 'side' ? sx + torsoW * 0.44 : sx + side * torsoW * 0.18;
@@ -1549,8 +1974,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   const armL = makeArm(-1, leftArmSwing);
   const armR = makeArm(1, rightArmSwing);
 
-  // Determine back/front limb ordering based on camera angle
-  const legOrder = params.angle === 'side' || params.angle === 'three_quarter' ? [legL, legR] : [legL, legR];
+  const legOrder = [legL, legR];
   const backArm = params.angle === 'side' || params.angle === 'three_quarter' ? armL : null;
   const frontArms = params.angle === 'side' || params.angle === 'three_quarter' ? [armR] : [armL, armR];
 
@@ -1570,14 +1994,35 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.restore();
   };
 
-  // 1. Legs & Shoes (thin dark-brown lines + fitted shoes)
-  legOrder.forEach((leg) => {
-    const legColor = outfit.bottomType === 'shorts' || outfit.bottomType === 'skirt' || outfit.bottomType === 'pleated_skirt'
-      ? V2_PALETTE.outline
-      : V2_PALETTE.outline;
-    drawLimbCurve(ctx, leg.hipX, leg.hipY, leg.kneeX, leg.kneeY, leg.footX, leg.footY - shoeSize * 0.14, limbW, legColor);
+  // Draw optional held prop for wrist joint testing (`hold_item` pose)
+  const drawHeldItem = () => {
+    if (params.pose !== 'hold_item') return;
+    ctx.save();
+    const px = armR.hx;
+    const py = armR.hy;
+    ctx.translate(px, py);
+    ctx.fillStyle = '#E8DFCF';
+    ctx.strokeStyle = V2_PALETTE.outline;
+    ctx.lineWidth = Math.max(1.4, outlineW * 0.72);
+    // Clean mug body
+    ctx.beginPath();
+    ctx.roundRect(-handR * 0.2, -handR * 1.9, handR * 1.8, handR * 2.1, 3);
+    ctx.fill();
+    ctx.stroke();
+    // Handle
+    ctx.beginPath();
+    ctx.arc(handR * 1.6, -handR * 0.85, handR * 0.55, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.stroke();
+    // Coffee band accent
+    ctx.fillStyle = '#B56B45';
+    ctx.fillRect(-handR * 0.1, -handR * 1.15, handR * 1.6, handR * 0.55);
+    ctx.restore();
+  };
 
-    // Optional trouser cuff segment on upper leg
+  // 1. Legs & Shoes
+  legOrder.forEach((leg) => {
+    drawLimbCurve(ctx, leg.hipX, leg.hipY, leg.kneeX, leg.kneeY, leg.footX, leg.footY - shoeSize * 0.14, limbW, V2_PALETTE.outline);
+
     if (outfit.bottomType === 'pajama_pants' || outfit.bottomType === 'trousers' || outfit.bottomType === 'slacks') {
       drawLimbCurve(
         ctx,
@@ -1638,36 +2083,104 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     );
   });
 
-  // 2. Back arm (drawn behind torso in side & 3/4 angles)
+  // 2. FIXED ARM & CUFF SYSTEM (ZERO stacked circles on long sleeves!)
   const drawSingleArm = (arm: ReturnType<typeof makeArm>, isBehind: boolean) => {
     const shadeColor = isBehind ? outfit.topShade : outfit.topColor;
-    // Sleeve length
-    const sleeveEndT =
-      outfit.sleeveLength === 'short' ? 0.34 : outfit.sleeveLength === 'mid' ? 0.56 : outfit.sleeveLength === 'rolled' ? 0.68 : 0.88;
-    const sleeveEndX = lerp(arm.sx, arm.hx, sleeveEndT);
-    const sleeveEndY = lerp(arm.sy, arm.hy, sleeveEndT);
+    const cuffFill = isBehind
+      ? outfit.topShade
+      : outfit.sleeveLength === 'rolled'
+      ? outfit.topHighlight
+      : outfit.id === 'hoodie' || outfit.id === 'sweater' || outfit.id === 'pakaian_lansia'
+      ? outfit.topShade
+      : outfit.topColor;
 
-    // Base thin arm line (slim flexible line as per PDF)
-    drawLimbCurve(ctx, arm.sx, arm.sy, arm.ex, arm.ey, arm.hx, arm.hy, limbW, V2_PALETTE.outline);
+    const isLong = outfit.sleeveLength === 'long';
+    const isShort = outfit.sleeveLength === 'short';
+    const isRolled = outfit.sleeveLength === 'rolled';
+    const sleeveEndT = isShort ? 0.34 : outfit.sleeveLength === 'mid' ? 0.56 : isRolled ? 0.64 : 0.94;
 
-    // Clothed sleeve segment following arm bend
-    if (sleeveEndT > 0.25) {
-      drawLimbCurve(ctx, arm.sx, arm.sy, lerp(arm.sx, arm.ex, 0.55), lerp(arm.sy, arm.ey, 0.55), sleeveEndX, sleeveEndY, limbW * 2.05, V2_PALETTE.outline);
-      drawLimbCurve(ctx, arm.sx, arm.sy, lerp(arm.sx, arm.ex, 0.55), lerp(arm.sy, arm.ey, 0.55), sleeveEndX, sleeveEndY, limbW * 1.38, shadeColor);
+    // De Casteljau split guarantees sleeve follows elbow bend accurately in EVERY pose!
+    const seg = splitQuadBezier(arm.sx, arm.sy, arm.ex, arm.ey, arm.hx, arm.hy, sleeveEndT);
+
+    if (isLong) {
+      // Long sleeves: NO exposed stick wrist joint dot and NO circular cuff!
+      // Sleeve flows directly and cleanly into the single round hand dot.
+      ctx.save();
+      ctx.strokeStyle = V2_PALETTE.outline;
+      ctx.lineWidth = limbW * 2.08;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(arm.sx, arm.sy);
+      ctx.quadraticCurveTo(seg.mx, seg.my, seg.ex, seg.ey);
+      ctx.stroke();
+
+      ctx.strokeStyle = shadeColor;
+      ctx.lineWidth = limbW * 1.4;
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(arm.sx, arm.sy);
+      ctx.quadraticCurveTo(seg.mx, seg.my, seg.ex, seg.ey);
+      ctx.stroke();
+      ctx.restore();
+
+      // Flat rectangular cuff band integrated with sleeve shape (NEVER a round circle!)
       if (outfit.hasCuffs) {
-        ctx.save();
-        ctx.fillStyle = outfit.accentColor;
-        ctx.strokeStyle = V2_PALETTE.outline;
-        ctx.lineWidth = Math.max(0.8, outlineW * 0.5);
-        ctx.beginPath();
-        ctx.arc(sleeveEndX, sleeveEndY, limbW * 0.92, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
+        drawCuffBand(
+          ctx,
+          seg.ex - seg.tx * limbW * 0.25,
+          seg.ey - seg.ty * limbW * 0.25,
+          seg.tx,
+          seg.ty,
+          limbW * 1.02,
+          Math.max(3.5, limbW * 0.82),
+          cuffFill,
+          V2_PALETTE.outline,
+          Math.max(0.9, outlineW * 0.55)
+        );
+      }
+    } else {
+      // Short / mid / rolled sleeves: preserve slim stick forearm + zero circular wrist joint dot
+      drawLimbCurve(ctx, arm.sx, arm.sy, arm.ex, arm.ey, arm.hx, arm.hy, limbW, V2_PALETTE.outline);
+
+      // Sleeve over upper arm following exact elbow curve
+      ctx.save();
+      ctx.strokeStyle = V2_PALETTE.outline;
+      ctx.lineWidth = limbW * 2.05;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(arm.sx, arm.sy);
+      ctx.quadraticCurveTo(seg.mx, seg.my, seg.ex, seg.ey);
+      ctx.stroke();
+
+      ctx.strokeStyle = shadeColor;
+      ctx.lineWidth = limbW * 1.38;
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(arm.sx, arm.sy);
+      ctx.quadraticCurveTo(seg.mx, seg.my, seg.ex, seg.ey);
+      ctx.stroke();
+      ctx.restore();
+
+      // Clean perpendicular rectangular cuff fold ONLY for rolled/mid sleeves (never short circular dot)
+      if (!isShort && (outfit.hasCuffs || isRolled)) {
+        drawCuffBand(
+          ctx,
+          seg.ex,
+          seg.ey,
+          seg.tx,
+          seg.ty,
+          limbW * 1.06,
+          Math.max(3.8, limbW * 0.85),
+          cuffFill,
+          V2_PALETTE.outline,
+          Math.max(0.9, outlineW * 0.55)
+        );
       }
     }
 
-    // Simple round dot hand (diameter 8-12% of head width)
+    // EXACTLY ONE round hand circle per arm (8-12% of head width)
     ctx.save();
     ctx.fillStyle = isBehind ? skin.shade : skin.base;
     ctx.strokeStyle = V2_PALETTE.outline;
@@ -1683,7 +2196,23 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     drawSingleArm(backArm, true);
   }
 
-  // 3. Skirt / Pleated skirt attached at hip
+  // 3. Back hair layer (behind neck/torso/head for long hair, braids, tails, curls)
+  drawHairBack({
+    ctx,
+    hairId: activeHairId,
+    color: activeHairColor,
+    angle: params.angle,
+    cx: 0,
+    cy: headCenterY,
+    rx: headRx,
+    ry: headRy,
+    lineW: headOutlineW,
+    coverage,
+    sway: hairSway,
+    bob: hairBob,
+  });
+
+  // 4. Skirt / Pleated skirt attached at hip
   if (outfit.bottomType === 'skirt' || outfit.bottomType === 'pleated_skirt') {
     ctx.save();
     const skTop = hipY - torsoH * 0.14;
@@ -1694,7 +2223,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.strokeStyle = V2_PALETTE.outline;
     ctx.lineWidth = outlineW;
     ctx.beginPath();
-    ctx.moveTo( -skWTop, skTop);
+    ctx.moveTo(-skWTop, skTop);
     ctx.lineTo(skWTop, skTop);
     ctx.lineTo(skWBot, skBot);
     ctx.quadraticCurveTo(0, skBot + torsoH * 0.06, -skWBot, skBot);
@@ -1714,17 +2243,15 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.restore();
   }
 
-  // 4. Torso with soft shading, fabric texture, garment details, and warm highlight
+  // 5. Torso with soft shading, fabric texture, garment details, and warm highlight
   ctx.save();
   drawTorsoPath(ctx, 0, torsoTopY, hipY, torsoW, torsoW * 1.04, outfit.coatLong);
   ctx.fillStyle = outfit.topColor;
   ctx.fill();
 
-  // Clip inside torso for shading + texture + highlight + garment seams
   ctx.save();
   ctx.clip();
 
-  // Soft directional shadow on opposite side of light
   const shadeGrad = ctx.createLinearGradient(-lx * torsoW, torsoTopY, lx * torsoW, hipY);
   shadeGrad.addColorStop(0, outfit.topShade);
   shadeGrad.addColorStop(0.55, 'rgba(0,0,0,0)');
@@ -1734,10 +2261,8 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   ctx.fillRect(-torsoW, torsoTopY - torsoH * 0.2, torsoW * 2, torsoH * 1.6);
   ctx.globalAlpha = 1;
 
-  // Fabric texture
   drawOutfitTexture(ctx, outfit, 0, torsoTopY, hipY, torsoW, outlineW);
 
-  // Subtle environment tint so character belongs to the 3D scene
   if (params.envTint && params.envTintAlpha && params.envTintAlpha > 0) {
     ctx.fillStyle = params.envTint;
     ctx.globalAlpha = params.envTintAlpha;
@@ -1745,23 +2270,21 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.globalAlpha = 1;
   }
 
-  // Detailed collar, buttons, pockets, stitching, belt, accessories
   drawOutfitDetails(ctx, outfit, params.angle, 0, torsoTopY, hipY, torsoW, outlineW, skin.base);
-
   ctx.restore();
 
-  // Crisp consistent dark-brown outer outline
   drawTorsoPath(ctx, 0, torsoTopY, hipY, torsoW, torsoW * 1.04, outfit.coatLong);
   ctx.strokeStyle = V2_PALETTE.outline;
   ctx.lineWidth = outlineW;
   ctx.stroke();
   ctx.restore();
 
-  // 5. Front arms + optional cane
+  // 6. Front arms + optional cane / held prop
   frontArms.forEach((arm) => drawSingleArm(arm, false));
   drawCane();
+  drawHeldItem();
 
-  // 6. Short subtle neck stub
+  // 7. Short subtle neck stub
   ctx.save();
   ctx.fillStyle = skin.shade;
   ctx.strokeStyle = V2_PALETTE.outline;
@@ -1772,7 +2295,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   ctx.stroke();
   ctx.restore();
 
-  // 7. Bald expressive head (NO HAIR) with soft shading & warm light highlight
+  // 8. Head with soft shading & warm light highlight
   const headLookX = params.headLookX ?? 0;
   const headLookY = params.headLookY ?? 0;
 
@@ -1783,7 +2306,6 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
 
   ctx.save();
   ctx.clip();
-  // Soft rounded shadow crescent on shaded side
   const headShadowGrad = ctx.createRadialGradient(
     lx * headRx * 0.42,
     headCenterY + ly * headRy * 0.42,
@@ -1798,7 +2320,6 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   ctx.fillStyle = headShadowGrad;
   ctx.fillRect(-headRx * 1.3, headCenterY - headRy * 1.3, headRx * 2.6, headRy * 2.6);
 
-  // Subtle warm rim arc along lit edge
   ctx.strokeStyle = rimColor;
   ctx.lineWidth = outlineW * 1.3;
   ctx.beginPath();
@@ -1813,7 +2334,6 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   }
   ctx.restore();
 
-  // Back of head subtle curved nape line for readability
   if (isBack) {
     ctx.strokeStyle = 'rgba(48,37,34,0.16)';
     ctx.lineWidth = outlineW * 0.6;
@@ -1822,13 +2342,13 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.stroke();
   }
 
-  // Head outline — crisp bold dark-brown border matching References 1 & 2
+  // Head outline
   drawHeadPath(ctx, arch.headShape, 0, headCenterY, headRx, headRy);
   ctx.strokeStyle = V2_PALETTE.outline;
   ctx.lineWidth = headOutlineW;
   ctx.stroke();
 
-  // Small ear on side/3-quarter angles for crisp silhouette
+  // Small ear on side/3-quarter angles
   if (params.angle === 'side' || params.angle === 'three_quarter') {
     const earX = params.angle === 'side' ? -headRx * 0.14 : -headRx * 0.88;
     ctx.fillStyle = skin.base;
@@ -1840,7 +2360,12 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.stroke();
   }
 
-  // Face features (integrated lids, feminine sweeping lashes/brows, expressions, blink, talk)
+  // Tudung outer wrap sits behind face features while completely hiding hair
+  if (activeHeadwear === 'tudung') {
+    drawHeadwear(ctx, 'tudung', params.angle, 0, headCenterY, headRx, headRy, outlineW);
+  }
+
+  // Face base features (eyes, blush, tears, glasses, mouth, wrinkles)
   drawFace(
     ctx,
     arch,
@@ -1856,11 +2381,79 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     headLookY,
     blinkAmt,
     Boolean(params.isTalking),
-    animTime
+    animTime,
+    params.eyeSizeScale ?? 1,
+    params.browThicknessScale ?? 1,
+    'base'
   );
 
-  // Optional outfit headgear (cap, chef toque, nurse cap, beanie, rain hood, flat cap)
-  drawHat(ctx, outfit, params.angle, 0, headCenterY, headRx, headRy, outlineW);
+  // 9. Front hair layer (crown/bangs automatically respecting headwear occlusion!)
+  drawHairFront({
+    ctx,
+    hairId: activeHairId,
+    color: activeHairColor,
+    angle: params.angle,
+    cx: 0,
+    cy: headCenterY,
+    rx: headRx,
+    ry: headRy,
+    lineW: headOutlineW,
+    coverage,
+    sway: hairSway,
+    bob: hairBob,
+  });
+
+  // Dynamic eyebrows sit above hair bangs (so low bangs never clip terkejut/bingung brows)
+  // while remaining tucked beneath hats/helmets naturally.
+  drawFace(
+    ctx,
+    arch,
+    params.expression,
+    params.angle,
+    0,
+    headCenterY,
+    headRx,
+    headRy,
+    outlineW,
+    headOutlineW,
+    headLookX,
+    headLookY,
+    blinkAmt,
+    Boolean(params.isTalking),
+    animTime,
+    params.eyeSizeScale ?? 1,
+    params.browThicknessScale ?? 1,
+    'brows'
+  );
+
+  // 10. Headwear (standalone accessory takes priority over outfit hat)
+  if (activeHeadwear !== 'none' && activeHeadwear !== 'tudung') {
+    drawHeadwear(ctx, activeHeadwear, params.angle, 0, headCenterY, headRx, headRy, outlineW);
+  } else if (activeHeadwear === 'none') {
+    drawHat(ctx, outfit, params.angle, 0, headCenterY, headRx, headRy, outlineW);
+  }
+
+  // 11. Expressive FX markers (?, ZzZ, shock rays, sweat drops, annoyance puff) always crisp on top
+  drawFace(
+    ctx,
+    arch,
+    params.expression,
+    params.angle,
+    0,
+    headCenterY,
+    headRx,
+    headRy,
+    outlineW,
+    headOutlineW,
+    headLookX,
+    headLookY,
+    blinkAmt,
+    Boolean(params.isTalking),
+    animTime,
+    params.eyeSizeScale ?? 1,
+    params.browThicknessScale ?? 1,
+    'fx'
+  );
 
   ctx.restore(); // head
   ctx.restore(); // lean

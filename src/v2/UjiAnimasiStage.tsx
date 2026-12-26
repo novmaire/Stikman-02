@@ -3,12 +3,16 @@ import { Pause, Play, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  ALL_HAIR_STYLES,
   CAMERA_PRESETS,
   CHARACTER_ARCHETYPES,
   ENVIRONMENT_COLLECTION,
   EXPRESSION_OPTIONS,
+  HAIR_COLORS,
+  HEADWEAR_OPTIONS,
   LIGHTING_PRESETS,
   OUTFIT_COLLECTION,
+  getArchetype,
   getLighting,
 } from './catalog';
 import { CharacterRenderParams, drawV2Character } from './characterRenderer';
@@ -25,6 +29,8 @@ import {
   CharacterPose,
   CharacterTypeId,
   EnvironmentId,
+  HairStyleId,
+  HeadwearId,
   LightingPresetId,
   OutfitId,
 } from './types';
@@ -141,6 +147,10 @@ function getBeatLabel(t: number, mode: AnimModeId): string {
       sitting: 'Pose Duduk',
       walking: 'Pose Berjalan',
       running: 'Pose Berlari',
+      elbow_bend: 'Pose Tekuk Siku',
+      raise_hand: 'Pose Angkat Tangan',
+      wave: 'Pose Melambaikan Tangan',
+      hold_item: 'Pose Memegang Benda',
     };
     return map[mode];
   }
@@ -162,8 +172,13 @@ export const UjiAnimasiStage: React.FC = () => {
 
   const [maleCharId, setMaleCharId] = useState<CharacterTypeId>('male_std');
   const [maleOutfitId, setMaleOutfitId] = useState<OutfitId>('piyama');
+  const [maleHairId, setMaleHairId] = useState<HairStyleId>('m_pendek_natural');
+  const [maleHairColor, setMaleHairColor] = useState<string>('#29272B');
   const [femaleCharId, setFemaleCharId] = useState<CharacterTypeId>('female_std');
   const [femaleOutfitId, setFemaleOutfitId] = useState<OutfitId>('sweater');
+  const [femaleHairId, setFemaleHairId] = useState<HairStyleId>('f_panjang_lurus');
+  const [femaleHairColor, setFemaleHairColor] = useState<string>('#49352D');
+  const [headwear, setHeadwear] = useState<HeadwearId>('none');
   const [expression, setExpression] = useState<CharacterExpression>('netral');
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -176,8 +191,13 @@ export const UjiAnimasiStage: React.FC = () => {
     cameraPreset,
     maleCharId,
     maleOutfitId,
+    maleHairId,
+    maleHairColor,
     femaleCharId,
     femaleOutfitId,
+    femaleHairId,
+    femaleHairColor,
+    headwear,
     expression,
   });
   stateRef.current = {
@@ -188,8 +208,13 @@ export const UjiAnimasiStage: React.FC = () => {
     cameraPreset,
     maleCharId,
     maleOutfitId,
+    maleHairId,
+    maleHairColor,
     femaleCharId,
     femaleOutfitId,
+    femaleHairId,
+    femaleHairColor,
+    headwear,
     expression,
   };
 
@@ -400,8 +425,8 @@ export const UjiAnimasiStage: React.FC = () => {
             femaleFacing = -1;
             femaleLookX = -0.55;
             if (st.expression === 'netral') {
-              maleExp = 'bahagia';
-              femaleExp = 'bahagia';
+              maleExp = 'senang';
+              femaleExp = 'senang';
             }
           }
         } else {
@@ -427,6 +452,9 @@ export const UjiAnimasiStage: React.FC = () => {
           pose: malePose,
           angle: maleAngle,
           facing: maleFacing,
+          hairId: st.maleHairId,
+          hairColor: st.maleHairColor,
+          headwear: st.headwear,
           animTime: t,
           lightDir: L.characterLightDir,
           shadowTint: L.characterShadowTint,
@@ -443,6 +471,9 @@ export const UjiAnimasiStage: React.FC = () => {
           pose: femalePose,
           angle: femaleAngle,
           facing: femaleFacing,
+          hairId: st.femaleHairId,
+          hairColor: st.femaleHairColor,
+          headwear: 'none',
           animTime: t + 0.65,
           lightDir: L.characterLightDir,
           shadowTint: L.characterShadowTint,
@@ -616,6 +647,10 @@ export const UjiAnimasiStage: React.FC = () => {
                   { id: 'sitting', label: 'Duduk' },
                   { id: 'walking', label: 'Berjalan' },
                   { id: 'running', label: 'Berlari' },
+                  { id: 'elbow_bend', label: 'Tekuk Siku' },
+                  { id: 'raise_hand', label: 'Angkat' },
+                  { id: 'wave', label: 'Lambaikan' },
+                  { id: 'hold_item', label: 'Pegang' },
                 ] as { id: AnimModeId; label: string }[]
               ).map((m) => (
                 <button
@@ -724,8 +759,14 @@ export const UjiAnimasiStage: React.FC = () => {
               <select
                 id="uji-male-char"
                 value={maleCharId}
-                onChange={(e) => setMaleCharId(e.target.value as CharacterTypeId)}
-                className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                onChange={(e) => {
+                  const id = e.target.value as CharacterTypeId;
+                  const a = getArchetype(id);
+                  setMaleCharId(id);
+                  setMaleHairId(a.defaultHairId);
+                  setMaleHairColor(a.defaultHairColor);
+                }}
+                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
               >
                 {CHARACTER_ARCHETYPES.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -742,7 +783,7 @@ export const UjiAnimasiStage: React.FC = () => {
                 id="uji-male-out"
                 value={maleOutfitId}
                 onChange={(e) => setMaleOutfitId(e.target.value as OutfitId)}
-                className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
               >
                 {OUTFIT_COLLECTION.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -750,6 +791,54 @@ export const UjiAnimasiStage: React.FC = () => {
                   </option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label htmlFor="uji-male-hair" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
+                Rambut Karakter 1
+              </label>
+              <select
+                id="uji-male-hair"
+                value={maleHairId}
+                onChange={(e) => setMaleHairId(e.target.value as HairStyleId)}
+                className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+              >
+                {ALL_HAIR_STYLES.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="uji-male-hcol" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
+                Warna Rambut & Aksesori
+              </label>
+              <div className="flex gap-1.5">
+                <select
+                  id="uji-male-hcol"
+                  value={maleHairColor}
+                  onChange={(e) => setMaleHairColor(e.target.value)}
+                  className="min-h-[38px] flex-1 rounded-lg border border-white/10 bg-[#191C26] px-2 text-[11px] text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                >
+                  {HAIR_COLORS.map((hc) => (
+                    <option key={hc.id} value={hc.hex}>
+                      {hc.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Aksesori kepala karakter 1"
+                  value={headwear}
+                  onChange={(e) => setHeadwear(e.target.value as HeadwearId)}
+                  className="min-h-[38px] w-[108px] rounded-lg border border-white/10 bg-[#191C26] px-2 text-[11px] text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                >
+                  {HEADWEAR_OPTIONS.map((hw) => (
+                    <option key={hw.id} value={hw.id}>
+                      {hw.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -762,8 +851,14 @@ export const UjiAnimasiStage: React.FC = () => {
               <select
                 id="uji-fem-char"
                 value={femaleCharId}
-                onChange={(e) => setFemaleCharId(e.target.value as CharacterTypeId)}
-                className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                onChange={(e) => {
+                  const id = e.target.value as CharacterTypeId;
+                  const a = getArchetype(id);
+                  setFemaleCharId(id);
+                  setFemaleHairId(a.defaultHairId);
+                  setFemaleHairColor(a.defaultHairColor);
+                }}
+                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
               >
                 {CHARACTER_ARCHETYPES.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -780,11 +875,45 @@ export const UjiAnimasiStage: React.FC = () => {
                 id="uji-fem-out"
                 value={femaleOutfitId}
                 onChange={(e) => setFemaleOutfitId(e.target.value as OutfitId)}
-                className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
               >
                 {OUTFIT_COLLECTION.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="uji-fem-hair" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
+                Rambut Karakter 2
+              </label>
+              <select
+                id="uji-fem-hair"
+                value={femaleHairId}
+                onChange={(e) => setFemaleHairId(e.target.value as HairStyleId)}
+                className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+              >
+                {ALL_HAIR_STYLES.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="uji-fem-hcol" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
+                Warna Rambut Karakter 2
+              </label>
+              <select
+                id="uji-fem-hcol"
+                value={femaleHairColor}
+                onChange={(e) => setFemaleHairColor(e.target.value)}
+                className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-2 text-[11px] text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+              >
+                {HAIR_COLORS.map((hc) => (
+                  <option key={hc.id} value={hc.hex}>
+                    {hc.label}
                   </option>
                 ))}
               </select>

@@ -19,20 +19,147 @@ export type BrowStyle = 'thick_flat' | 'soft_arch' | 'angled' | 'bushy' | 'thin_
 
 export type CharacterAngle = 'front' | 'three_quarter' | 'side' | 'back';
 
-export type CharacterPose = 'standing' | 'sitting' | 'walking' | 'running';
+export type CharacterPose =
+  | 'standing'
+  | 'sitting'
+  | 'walking'
+  | 'running'
+  | 'elbow_bend'
+  | 'raise_hand'
+  | 'wave'
+  | 'hold_item';
 
 export type CharacterExpression =
   | 'netral'
-  | 'bahagia'
-  | 'sedih'
+  | 'senang'
   | 'marah'
-  | 'kesal'
-  | 'takut'
+  | 'sedih'
   | 'terkejut'
-  | 'bingung'
+  | 'berbicara'
+  | 'takut'
+  | 'kesal'
   | 'mengantuk'
+  | 'malu'
+  | 'bingung'
+  | 'kaget_ringan'
+  | 'sinis'
+  | 'senyum_tipis'
+  | 'menangis'
+  // Legacy aliases kept for backwards compatibility
+  | 'bahagia'
   | 'panik'
   | 'tertawa';
+
+export type HairCategory = 'male' | 'female' | 'unisex';
+
+export type MaleHairId =
+  | 'm_pendek_natural'
+  | 'm_belah_tengah'
+  | 'm_belah_samping'
+  | 'm_poni_pendek'
+  | 'm_bergelombang'
+  | 'm_cepak'
+  | 'm_messy'
+  | 'm_undercut'
+  | 'm_french_crop'
+  | 'm_crew_cut'
+  | 'm_comma'
+  | 'm_quiff'
+  | 'm_slick_back'
+  | 'm_keriting_pendek'
+  | 'm_keriting_tebal'
+  | 'm_medium'
+  | 'm_panjang'
+  | 'm_menipis'
+  | 'm_garis_mundur'
+  | 'botak';
+
+export type FemaleHairId =
+  | 'f_panjang_lurus'
+  | 'f_panjang_bergelombang'
+  | 'f_panjang_berlayer'
+  | 'f_sebahu_lurus'
+  | 'f_sebahu_bergelombang'
+  | 'f_bob_pendek'
+  | 'f_long_bob'
+  | 'f_pixie_cut'
+  | 'f_poni_rata'
+  | 'f_poni_samping'
+  | 'f_curtain_bangs'
+  | 'f_kuncir_kuda_tinggi'
+  | 'f_kuncir_kuda_rendah'
+  | 'f_kuncir_dua'
+  | 'f_kepang_satu'
+  | 'f_kepang_dua'
+  | 'f_sanggul_tinggi'
+  | 'f_sanggul_rendah'
+  | 'f_half_up'
+  | 'f_keriting';
+
+export type HairStyleId = MaleHairId | FemaleHairId;
+
+export type HeadwearId =
+  | 'none'
+  | 'cap'
+  | 'helm'
+  | 'tudung'
+  | 'mahkota'
+  | 'beanie'
+  | 'headband';
+
+export type NpcLocationId =
+  | 'sekolah'
+  | 'kantor'
+  | 'rumah_sakit'
+  | 'jalan_perkotaan'
+  | 'pusat_perbelanjaan'
+  | 'restoran'
+  | 'keluarga';
+
+export interface HairStyleDefinition {
+  id: HairStyleId;
+  label: string;
+  group: 'male' | 'female';
+  hasSecondaryMotion?: boolean;
+  /** Whether crown hair bulk is clipped/hidden by partial hats */
+  crownHeight?: number;
+}
+
+export interface HairColorOption {
+  id: string;
+  label: string;
+  hex: string;
+}
+
+export interface CharacterIdentity {
+  id: string;
+  name: string;
+  archetypeId: CharacterTypeId;
+  gender: 'male' | 'female' | 'neutral';
+  age: number;
+  skinTone: SkinToneKey;
+  eyeSizeScale: number;
+  browThicknessScale: number;
+  hairId: HairStyleId;
+  hairColor: string;
+  heightVariance: number;
+  torsoWidthVariance: number;
+  outfitId: OutfitId;
+  outfitColorOverride?: {
+    topColor: string;
+    topShade: string;
+    topHighlight: string;
+    bottomColor?: string;
+    accentColor?: string;
+  };
+  shoeColorOverride?: string;
+  headwear: HeadwearId;
+  expression: CharacterExpression;
+  pose: CharacterPose;
+  profession: string;
+  role: string;
+  location: NpcLocationId | 'umum';
+}
 
 export type OutfitCategoryId =
   | 'rumah_kasual'
@@ -124,6 +251,8 @@ export interface CharacterArchetype {
   wrinkles: boolean;
   glasses?: boolean;
   defaultOutfit: OutfitId;
+  defaultHairId: HairStyleId;
+  defaultHairColor: string;
 }
 
 export interface OutfitDefinition {
