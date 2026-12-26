@@ -14,6 +14,7 @@ import {
   OUTFIT_COLLECTION,
   getArchetype,
   getLighting,
+  isOutfitCompatible,
 } from './catalog';
 import { CharacterRenderParams, drawV2Character } from './characterRenderer';
 import {
@@ -765,6 +766,9 @@ export const UjiAnimasiStage: React.FC = () => {
                   setMaleCharId(id);
                   setMaleHairId(a.defaultHairId);
                   setMaleHairColor(a.defaultHairColor);
+                  if (!isOutfitCompatible(maleOutfitId, id)) {
+                    setMaleOutfitId(a.defaultOutfit);
+                  }
                 }}
                 className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
               >
@@ -857,6 +861,9 @@ export const UjiAnimasiStage: React.FC = () => {
                   setFemaleCharId(id);
                   setFemaleHairId(a.defaultHairId);
                   setFemaleHairColor(a.defaultHairColor);
+                  if (!isOutfitCompatible(femaleOutfitId, id)) {
+                    setFemaleOutfitId(a.defaultOutfit);
+                  }
                 }}
                 className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
               >

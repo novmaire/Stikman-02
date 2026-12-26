@@ -43,6 +43,8 @@ export interface CharacterRenderParams {
     accentColor?: string;
   };
   shoeColorOverride?: string;
+  /** Optional bottom override (e.g., switch female school uniform between pleated_skirt and trousers) */
+  bottomOverride?: OutfitDefinition['bottomType'];
   heightVariance?: number;
   torsoWidthVariance?: number;
   eyeSizeScale?: number;
@@ -248,6 +250,26 @@ function drawOutfitTexture(
     ctx.beginPath();
     ctx.ellipse(cx - torsoW * 0.24, topY + h * 0.34, torsoW * 0.08, h * 0.24, 0.12, 0, Math.PI * 2);
     ctx.fill();
+  } else if (outfit.texture === 'floral') {
+    // Subtle natural leaf/petal motif for senior female cardigan/blouse
+    const pts = [
+      [-0.28, 0.28], [0.24, 0.22], [-0.14, 0.54], [0.28, 0.52], [-0.26, 0.78], [0.18, 0.78],
+    ];
+    pts.forEach(([px, py]) => {
+      const fx = cx + torsoW * px;
+      const fy = topY + h * py;
+      ctx.fillStyle = 'rgba(245, 239, 229, 0.36)';
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2 + 0.4;
+        ctx.beginPath();
+        ctx.ellipse(fx + Math.cos(a) * torsoW * 0.036, fy + Math.sin(a) * torsoW * 0.036, torsoW * 0.032, torsoW * 0.02, a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(232, 206, 148, 0.52)';
+      ctx.beginPath();
+      ctx.arc(fx, fy, Math.max(1.2, torsoW * 0.022), 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
   ctx.restore();
 }
@@ -283,7 +305,7 @@ function drawOutfitDetails(
       ctx.lineTo(cx + torsoW * 0.2 + shiftX * 0.5, topY + h * 0.01);
     }
     ctx.fillStyle = isBack ? outfit.topShade : skinBase;
-    if (!isBack && outfit.id === 'pakaian_lansia') {
+    if (!isBack && outfit.cardiganLayered) {
       ctx.fillStyle = outfit.accentColor;
     }
     ctx.fill();
@@ -445,6 +467,31 @@ function drawOutfitDetails(
     }
   }
 
+  // Layered open-front cardigan panel showing inner simple shirt/blouse
+  if (!isBack && outfit.cardiganLayered) {
+    ctx.fillStyle = outfit.accentColor;
+    ctx.strokeStyle = 'rgba(48,37,34,0.34)';
+    ctx.lineWidth = Math.max(1, lineW * 0.52);
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.17 + shiftX * 0.6, topY + h * 0.02);
+    ctx.lineTo(cx + torsoW * 0.17 + shiftX * 0.6, topY + h * 0.02);
+    ctx.lineTo(cx + torsoW * 0.11 + shiftX * 0.6, bottomY + h * 0.04);
+    ctx.lineTo(cx - torsoW * 0.11 + shiftX * 0.6, bottomY + h * 0.04);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Soft ribbed placket edges along cardigan opening
+    ctx.strokeStyle = outfit.topShade;
+    ctx.lineWidth = Math.max(2, torsoW * 0.052);
+    [-1, 1].forEach((side) => {
+      ctx.beginPath();
+      ctx.moveTo(cx + side * torsoW * 0.18 + shiftX * 0.6, topY + h * 0.04);
+      ctx.lineTo(cx + side * torsoW * 0.13 + shiftX * 0.6, bottomY + h * 0.02);
+      ctx.stroke();
+    });
+  }
+
   // Center seam & buttons
   if (!isBack && outfit.buttons > 0) {
     const isDouble = outfit.collar === 'double_breast' || outfit.id === 'koki';
@@ -470,6 +517,8 @@ function drawOutfitDetails(
       if (isDouble) {
         drawDot(cx - torsoW * 0.11 + shiftX * 0.6);
         drawDot(cx + torsoW * 0.11 + shiftX * 0.6);
+      } else if (outfit.cardiganLayered) {
+        drawDot(cx - torsoW * 0.145 + shiftX * 0.6);
       } else {
         drawDot(cx + shiftX * 0.65);
       }
@@ -854,12 +903,11 @@ function drawFace(
   animTime: number,
   eyeSizeScale: number,
   browThicknessScale: number,
-  layer: 'full' | 'base' | 'brows' | 'fx' = 'full'
+  layer: 'full' | 'base' | 'brows' = 'full'
 ): void {
   if (angle === 'back') return;
   const drawBase = layer === 'full' || layer === 'base';
   const drawBrows = layer === 'full' || layer === 'brows';
-  const drawFx = layer === 'full' || layer === 'fx';
 
   // Normalize legacy aliases cleanly
   const exp: CharacterExpression =
@@ -918,16 +966,7 @@ function drawFace(
   let sleepyArc = false;
   let squeezedCry = false;
   let pupilScale = 0.44;
-  let showSweat = false;
-  let showTearDrop = false;
-  let showTearStreams = false;
   let showBlush = false;
-  let showBlushHash = false;
-  let showShockRays = false;
-  let showMildShock = false;
-  let showZzz = false;
-  let showQuestion = false;
-  let showPuff = false;
   let eyeGazeShiftX = 0;
 
   switch (exp) {
@@ -936,144 +975,136 @@ function drawFace(
       browAlpha = arch.hasSeparateBrows ? 1.0 : 0.0;
       break;
     case 'senyum_tipis':
-      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.42;
-      browLift = -ry * 0.025;
-      browArch = isFemaleLid ? 0.1 : 0.05;
+      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.55;
+      browLift = -ry * 0.035;
+      browArch = isFemaleLid ? 0.1 : 0.06;
       lidDrop = -ry * 0.015;
       eyeDepthScale = 0.96;
       break;
     case 'senang':
       happyArc = true;
-      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.92;
-      browLift = -ry * 0.065;
-      browArch = 0.085;
+      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.95;
+      browLift = -ry * 0.075;
+      browArch = 0.095;
       leftBrowTilt = -0.1;
       rightBrowTilt = 0.1;
       showBlush = true;
       break;
     case 'marah':
       browAlpha = 1.0;
-      browLift = ry * 0.055;
-      browArch = -0.02;
-      leftBrowTilt = 0.46;
-      rightBrowTilt = -0.46;
-      lidDrop = ry * 0.04;
-      leftLidTilt = 0.34;
-      rightLidTilt = -0.34;
-      eyeDepthScale = 0.78;
+      browLift = ry * 0.06;
+      browArch = -0.025;
+      leftBrowTilt = 0.48;
+      rightBrowTilt = -0.48;
+      lidDrop = ry * 0.045;
+      leftLidTilt = 0.36;
+      rightLidTilt = -0.36;
+      eyeDepthScale = 0.76;
       break;
     case 'sedih':
       browAlpha = 1.0;
-      browLift = -ry * 0.02;
+      browLift = -ry * 0.025;
       browArch = 0.03;
-      leftBrowTilt = -0.38;
-      rightBrowTilt = 0.38;
-      lidDrop = ry * 0.025;
-      leftLidTilt = -0.3;
-      rightLidTilt = 0.3;
-      eyeDepthScale = 0.86;
-      showTearDrop = true;
+      leftBrowTilt = -0.42;
+      rightBrowTilt = 0.42;
+      lidDrop = ry * 0.035;
+      leftLidTilt = -0.32;
+      rightLidTilt = 0.32;
+      eyeDepthScale = 0.84;
       break;
     case 'terkejut':
       wideRing = true;
-      pupilScale = 0.34;
+      pupilScale = 0.32;
       browAlpha = 1.0;
-      browLift = -ry * 0.16;
-      browArch = 0.1;
-      leftBrowTilt = -0.06;
-      rightBrowTilt = 0.06;
-      showShockRays = true;
+      browLift = -ry * 0.19;
+      browArch = 0.12;
+      leftBrowTilt = -0.08;
+      rightBrowTilt = 0.08;
       break;
     case 'kaget_ringan':
       mildWide = true;
-      pupilScale = 0.44;
+      pupilScale = 0.42;
       browAlpha = 1.0;
-      browLift = -ry * 0.1;
-      browArch = 0.075;
-      leftBrowTilt = -0.08;
-      rightBrowTilt = 0.08;
-      showMildShock = true;
+      browLift = -ry * 0.12;
+      browArch = 0.085;
+      leftBrowTilt = -0.09;
+      rightBrowTilt = 0.09;
       break;
     case 'berbicara':
-      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.72;
+      browAlpha = arch.hasSeparateBrows ? 1.0 : 0.75;
       browLift = -ry * 0.055;
       browArch = 0.065;
       eyeDepthScale = 1.0;
       break;
     case 'takut':
       wideRing = true;
-      pupilScale = 0.32;
+      pupilScale = 0.28;
       browAlpha = 1.0;
-      browLift = -ry * 0.12;
-      browArch = 0.04;
-      leftBrowTilt = -0.36;
-      rightBrowTilt = 0.36;
-      showSweat = true;
+      browLift = -ry * 0.13;
+      browArch = 0.045;
+      leftBrowTilt = -0.42;
+      rightBrowTilt = 0.42;
       break;
     case 'kesal':
       browAlpha = 1.0;
-      browLift = ry * 0.035;
-      browArch = 0.01;
-      leftBrowTilt = 0.22;
-      rightBrowTilt = -0.14;
-      lidDrop = ry * 0.08;
+      browLift = ry * 0.045;
+      browArch = 0.0;
+      leftBrowTilt = 0.24;
+      rightBrowTilt = -0.18;
+      lidDrop = ry * 0.095;
       leftLidTilt = 0.14;
       rightLidTilt = -0.08;
-      eyeDepthScale = 0.62;
-      showPuff = true;
+      eyeDepthScale = 0.56;
+      eyeGazeShiftX = rx * 0.03;
       break;
     case 'mengantuk':
       sleepyArc = true;
-      browAlpha = arch.hasSeparateBrows ? 0.9 : 0.52;
-      browLift = ry * 0.025;
-      browArch = 0.02;
-      leftBrowTilt = -0.14;
-      rightBrowTilt = 0.14;
-      showZzz = true;
+      browAlpha = arch.hasSeparateBrows ? 0.9 : 0.6;
+      browLift = ry * 0.045;
+      browArch = 0.015;
+      leftBrowTilt = -0.16;
+      rightBrowTilt = 0.16;
       break;
     case 'malu':
       browAlpha = 1.0;
-      browLift = -ry * 0.02;
-      browArch = 0.04;
-      leftBrowTilt = -0.28;
-      rightBrowTilt = 0.28;
-      lidDrop = ry * 0.03;
-      eyeDepthScale = 0.88;
-      eyeGazeShiftX = rx * 0.05;
+      browLift = -ry * 0.025;
+      browArch = 0.05;
+      leftBrowTilt = -0.32;
+      rightBrowTilt = 0.32;
+      lidDrop = ry * 0.035;
+      eyeDepthScale = 0.86;
+      eyeGazeShiftX = rx * 0.06;
       showBlush = true;
-      showBlushHash = true;
       break;
     case 'bingung':
       browAlpha = 1.0;
-      browLift = -ry * 0.04;
-      leftBrowExtraLift = -ry * 0.09;
-      rightBrowExtraLift = ry * 0.035;
-      leftBrowTilt = -0.34;
-      rightBrowTilt = 0.2;
-      leftLidTilt = -0.16;
-      rightLidTilt = 0.14;
-      showQuestion = true;
+      browLift = -ry * 0.05;
+      leftBrowExtraLift = -ry * 0.11;
+      rightBrowExtraLift = ry * 0.05;
+      leftBrowTilt = -0.36;
+      rightBrowTilt = 0.24;
+      leftLidTilt = -0.18;
+      rightLidTilt = 0.18;
       break;
     case 'sinis':
       browAlpha = 1.0;
       browLift = ry * 0.03;
-      leftBrowExtraLift = ry * 0.02;
-      rightBrowExtraLift = -ry * 0.05;
-      leftBrowTilt = 0.24;
-      rightBrowTilt = -0.22;
-      lidDrop = ry * 0.075;
-      leftLidTilt = 0.2;
+      leftBrowExtraLift = ry * 0.025;
+      rightBrowExtraLift = -ry * 0.06;
+      leftBrowTilt = 0.26;
+      rightBrowTilt = -0.24;
+      lidDrop = ry * 0.08;
+      leftLidTilt = 0.22;
       rightLidTilt = -0.12;
-      eyeDepthScale = 0.62;
-      eyeGazeShiftX = rx * 0.035;
+      eyeDepthScale = 0.6;
+      eyeGazeShiftX = rx * 0.04;
       break;
     case 'menangis':
       squeezedCry = true;
       browAlpha = 1.0;
-      browLift = -ry * 0.015;
-      leftBrowTilt = -0.44;
-      rightBrowTilt = 0.44;
-      showTearStreams = true;
+      browLift = -ry * 0.02;
+      leftBrowTilt = -0.48;
+      rightBrowTilt = 0.48;
       break;
   }
 
@@ -1089,50 +1120,19 @@ function drawFace(
   const browBaseY = eyeY - ry * (isFemaleLid ? 0.26 : 0.24) + browLift;
 
   if (drawBase) {
-  // Soft cheek blush & bashful hash lines
+  // Subtle natural warm cheek tone for senang/malu (no graphic hash lines)
   if (showBlush) {
-    ctx.fillStyle = 'rgba(232, 134, 118, 0.34)';
+    ctx.fillStyle = 'rgba(232, 134, 118, 0.28)';
     eyePositions.forEach((ex, idx) => {
       const sideDir = angle === 'side' ? 1 : idx === 0 ? -1 : 1;
       const bx = ex + sideDir * rx * 0.11;
       const by = eyeY + ry * 0.24;
       ctx.beginPath();
-      ctx.ellipse(bx, by, rx * 0.13, ry * 0.065, 0, 0, Math.PI * 2);
+      ctx.ellipse(bx, by, rx * 0.12, ry * 0.055, 0, 0, Math.PI * 2);
       ctx.fill();
-      if (showBlushHash) {
-        ctx.strokeStyle = 'rgba(214, 92, 86, 0.62)';
-        ctx.lineWidth = Math.max(1.1, headOutlineW * 0.34);
-        [-0.06, 0, 0.06].forEach((ox) => {
-          ctx.beginPath();
-          ctx.moveTo(bx + rx * ox - 2, by + ry * 0.03);
-          ctx.lineTo(bx + rx * ox + 2.5, by - ry * 0.035);
-          ctx.stroke();
-        });
-      }
     });
     ctx.fillStyle = V2_PALETTE.eye;
     ctx.strokeStyle = V2_PALETTE.eye;
-  }
-
-  // Waterfall tear streams for Menangis
-  if (showTearStreams) {
-    eyePositions.forEach((ex) => {
-      const streamW = Math.max(3.5, eyeW * 0.46);
-      const grad = ctx.createLinearGradient(ex, eyeY + ry * 0.08, ex, eyeY + ry * 0.62);
-      grad.addColorStop(0, 'rgba(126, 200, 240, 0.92)');
-      grad.addColorStop(0.75, 'rgba(126, 200, 240, 0.68)');
-      grad.addColorStop(1, 'rgba(126, 200, 240, 0)');
-      ctx.fillStyle = grad;
-      const wave = Math.sin(animTime * 9 + ex) * 1.4;
-      ctx.beginPath();
-      ctx.moveTo(ex - streamW * 0.5, eyeY + ry * 0.06);
-      ctx.quadraticCurveTo(ex - streamW * 0.58 + wave, eyeY + ry * 0.36, ex - streamW * 0.45, eyeY + ry * 0.62);
-      ctx.lineTo(ex + streamW * 0.45, eyeY + ry * 0.62);
-      ctx.quadraticCurveTo(ex + streamW * 0.58 + wave, eyeY + ry * 0.36, ex + streamW * 0.5, eyeY + ry * 0.06);
-      ctx.closePath();
-      ctx.fill();
-    });
-    ctx.fillStyle = V2_PALETTE.eye;
   }
 
   // Draw eyes with integrated upper eyelids (keeping female style 100% preserved!)
@@ -1360,14 +1360,6 @@ function drawFace(
         const tipY = outerDir < 0 ? leftTipY : rightTipY;
         drawOuterLashes(tipX, tipY, false);
       }
-    }
-
-    // Small tear droplet on sad expression
-    if (showTearDrop && idx === (angle === 'side' ? 0 : 1)) {
-      ctx.fillStyle = '#89C4E8';
-      ctx.beginPath();
-      ctx.arc(ex + outerDir * eyeW * 0.42, eyeY + ry * 0.2, Math.max(1.8, eyeW * 0.22), 0, Math.PI * 2);
-      ctx.fill();
     }
   });
 
@@ -1621,104 +1613,44 @@ function drawFace(
 
   } // end if (drawBase) mouth/wrinkles block
 
-  // --- Expressive FX markers matching Referensi A (clean 2D stickman style) ---
-  if (drawFx) {
-  if (showSweat) {
-    [
-      [0.74, -0.26, 1.0],
-      [0.92, 0.04, 0.78],
-      [0.64, 0.14, 0.65],
-    ].forEach(([dx, dy, sc]) => {
-      const sx = cx + (angle === 'side' ? -rx * 0.12 : rx * dx);
-      const sy = cy + ry * dy + Math.sin(animTime * 6 + dx * 4) * ry * 0.03;
-      const s = ry * 0.11 * sc;
-      ctx.fillStyle = '#9ED7F5';
-      ctx.strokeStyle = V2_PALETTE.outline;
-      ctx.lineWidth = Math.max(1, lineW * 0.45);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - s * 1.1);
-      ctx.quadraticCurveTo(sx + s * 0.75, sy + s * 0.45, sx, sy + s * 0.78);
-      ctx.quadraticCurveTo(sx - s * 0.75, sy + s * 0.45, sx, sy - s * 1.1);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    });
-  }
-
-  if (showShockRays || showMildShock) {
-    const rays = showShockRays ? 3 : 2;
-    const baseAngle = -0.78;
-    const r0 = rx * 1.08;
-    const r1 = rx * (showShockRays ? 1.38 : 1.28);
-    ctx.strokeStyle = '#F6C453';
-    ctx.lineWidth = Math.max(2, headOutlineW * 0.9);
-    ctx.lineCap = 'round';
-    for (let i = 0; i < rays; i++) {
-      const a = baseAngle + (i - (rays - 1) / 2) * 0.34;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-      ctx.stroke();
-    }
-  }
-
-  if (showZzz) {
-    ctx.fillStyle = V2_PALETTE.eye;
-    ctx.textAlign = 'center';
-    const drift = Math.sin(animTime * 2.4) * ry * 0.05;
-    ctx.font = `800 ${Math.max(9, Math.round(rx * 0.34))}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText('z', cx + rx * 0.9, cy - ry * 0.62 + drift);
-    ctx.font = `800 ${Math.max(11, Math.round(rx * 0.46))}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText('Z', cx + rx * 1.14, cy - ry * 0.9 + drift * 0.7);
-  }
-
-  if (showQuestion) {
-    ctx.fillStyle = '#5E3A8C';
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = Math.max(1.5, lineW * 0.8);
-    ctx.font = `900 ${Math.max(14, Math.round(rx * 0.78))}px "Plus Jakarta Sans", sans-serif`;
-    ctx.textAlign = 'center';
-    const qy = cy - ry * 0.72 + Math.sin(animTime * 3.5) * ry * 0.04;
-    ctx.strokeText('?', cx + rx * 1.04, qy);
-    ctx.fillText('?', cx + rx * 1.04, qy);
-  }
-
-  if (showPuff) {
-    // Little white annoyance puff cloud on cheek side
-    const px = cx + rx * 0.92 + Math.sin(animTime * 6) * 2;
-    const py = cy + ry * 0.16;
-    const pr = rx * 0.13;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.strokeStyle = V2_PALETTE.outline;
-    ctx.lineWidth = Math.max(1, lineW * 0.55);
-    ctx.beginPath();
-    ctx.arc(px, py, pr, 0, Math.PI * 2);
-    ctx.arc(px + pr * 0.9, py - pr * 0.35, pr * 0.78, 0, Math.PI * 2);
-    ctx.arc(px + pr * 0.85, py + pr * 0.45, pr * 0.62, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-  } // end if (drawFx)
-
   ctx.restore();
 }
 
 export function drawV2Character(ctx: CanvasRenderingContext2D, params: CharacterRenderParams): void {
   const arch = getArchetype(params.characterId);
   const baseOutfit = getOutfit(params.outfitId);
-  const outfit: OutfitDefinition = params.outfitColorOverride
-    ? {
-        ...baseOutfit,
-        topColor: params.outfitColorOverride.topColor,
-        topShade: params.outfitColorOverride.topShade,
-        topHighlight: params.outfitColorOverride.topHighlight,
-        bottomColor: params.outfitColorOverride.bottomColor ?? baseOutfit.bottomColor,
-        accentColor: params.outfitColorOverride.accentColor ?? baseOutfit.accentColor,
-        shoeColor: params.shoeColorOverride ?? baseOutfit.shoeColor,
-      }
-    : params.shoeColorOverride
-    ? { ...baseOutfit, shoeColor: params.shoeColorOverride }
-    : baseOutfit;
+  const isFemaleArch =
+    params.characterId === 'female_std' ||
+    params.characterId === 'female_adult' ||
+    params.characterId === 'girl' ||
+    params.characterId === 'senior_female';
+  // Enforce smart outfit compatibility: male school uniform uses trousers, never skirt!
+  let resolvedBottom = params.bottomOverride ?? baseOutfit.bottomType;
+  if (
+    (baseOutfit.id === 'seragam_sekolah' ||
+      baseOutfit.id === 'seragam_sekolah_laki' ||
+      baseOutfit.id === 'seragam_sekolah_perempuan') &&
+    !params.bottomOverride
+  ) {
+    resolvedBottom = isFemaleArch ? 'pleated_skirt' : 'trousers';
+  } else if (!isFemaleArch && (resolvedBottom === 'skirt' || resolvedBottom === 'pleated_skirt' || resolvedBottom === 'long_skirt')) {
+    resolvedBottom = 'trousers';
+  }
+
+  const outfit: OutfitDefinition = {
+    ...baseOutfit,
+    bottomType: resolvedBottom,
+    ...(params.outfitColorOverride
+      ? {
+          topColor: params.outfitColorOverride.topColor,
+          topShade: params.outfitColorOverride.topShade,
+          topHighlight: params.outfitColorOverride.topHighlight,
+          bottomColor: params.outfitColorOverride.bottomColor ?? baseOutfit.bottomColor,
+          accentColor: params.outfitColorOverride.accentColor ?? baseOutfit.accentColor,
+        }
+      : {}),
+    shoeColor: params.shoeColorOverride ?? baseOutfit.shoeColor,
+  };
 
   const skinKey = params.skinToneOverride ?? arch.defaultSkin;
   const skin = V2_PALETTE.skin[skinKey];
@@ -2212,13 +2144,18 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     bob: hairBob,
   });
 
-  // 4. Skirt / Pleated skirt attached at hip
-  if (outfit.bottomType === 'skirt' || outfit.bottomType === 'pleated_skirt') {
+  // 4. Skirt / Pleated skirt / Modest ankle-length long skirt attached at hip
+  if (
+    outfit.bottomType === 'skirt' ||
+    outfit.bottomType === 'pleated_skirt' ||
+    outfit.bottomType === 'long_skirt'
+  ) {
     ctx.save();
+    const isLongSkirt = outfit.bottomType === 'long_skirt';
     const skTop = hipY - torsoH * 0.14;
-    const skBot = hipY + legH * 0.34;
+    const skBot = hipY + legH * (isLongSkirt ? 0.78 : 0.34);
     const skWTop = torsoW * 0.44;
-    const skWBot = torsoW * 0.68;
+    const skWBot = torsoW * (isLongSkirt ? 0.74 : 0.68);
     ctx.fillStyle = outfit.bottomColor;
     ctx.strokeStyle = V2_PALETTE.outline;
     ctx.lineWidth = outlineW;
@@ -2239,6 +2176,16 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
         ctx.lineTo(i * skWBot * 0.34, skBot);
         ctx.stroke();
       }
+    } else if (isLongSkirt) {
+      // Soft natural drape folds on senior modest long skirt
+      ctx.strokeStyle = 'rgba(20,18,24,0.18)';
+      ctx.lineWidth = Math.max(1, outlineW * 0.45);
+      [-0.36, 0.0, 0.36].forEach((f) => {
+        ctx.beginPath();
+        ctx.moveTo(f * skWTop, skTop + 8);
+        ctx.quadraticCurveTo(f * skWBot * 0.9, (skTop + skBot) * 0.5, f * skWBot, skBot - 4);
+        ctx.stroke();
+      });
     }
     ctx.restore();
   }
@@ -2432,28 +2379,6 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   } else if (activeHeadwear === 'none') {
     drawHat(ctx, outfit, params.angle, 0, headCenterY, headRx, headRy, outlineW);
   }
-
-  // 11. Expressive FX markers (?, ZzZ, shock rays, sweat drops, annoyance puff) always crisp on top
-  drawFace(
-    ctx,
-    arch,
-    params.expression,
-    params.angle,
-    0,
-    headCenterY,
-    headRx,
-    headRy,
-    outlineW,
-    headOutlineW,
-    headLookX,
-    headLookY,
-    blinkAmt,
-    Boolean(params.isTalking),
-    animTime,
-    params.eyeSizeScale ?? 1,
-    params.browThicknessScale ?? 1,
-    'fx'
-  );
 
   ctx.restore(); // head
   ctx.restore(); // lean

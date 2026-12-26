@@ -10,6 +10,8 @@ import {
   LightingDefinition,
   OutfitCategoryId,
   OutfitDefinition,
+  OutfitGenderCategory,
+  OutfitId,
   SkinToneKey,
 } from './types';
 
@@ -202,7 +204,7 @@ export const CHARACTER_ARCHETYPES: CharacterArchetype[] = [
     shoulderSlope: 0.14,
     postureLean: 0,
     wrinkles: false,
-    defaultOutfit: 'seragam_sekolah',
+    defaultOutfit: 'seragam_sekolah_laki',
     defaultHairId: 'm_poni_pendek',
     defaultHairColor: '#624536',
   },
@@ -237,7 +239,7 @@ export const CHARACTER_ARCHETYPES: CharacterArchetype[] = [
     shoulderSlope: 0.2,
     postureLean: 0,
     wrinkles: false,
-    defaultOutfit: 'seragam_sekolah',
+    defaultOutfit: 'seragam_sekolah_perempuan',
     defaultHairId: 'f_kuncir_dua',
     defaultHairColor: '#79543D',
   },
@@ -344,9 +346,9 @@ export const CHARACTER_ARCHETYPES: CharacterArchetype[] = [
     postureLean: 0.09,
     wrinkles: true,
     glasses: true,
-    defaultOutfit: 'pakaian_lansia',
+    defaultOutfit: 'pakaian_lansia_wanita',
     defaultHairId: 'f_sanggul_tinggi',
-    defaultHairColor: '#B5B0AC',
+    defaultHairColor: '#9A9A9E',
   },
 ];
 
@@ -461,12 +463,118 @@ export const OUTFIT_CATEGORIES: { id: OutfitCategoryId; label: string }[] = [
   { id: 'usia', label: 'Usia' },
 ];
 
+export const SENIOR_MALE_COLOR_VARIANTS: {
+  id: string;
+  label: string;
+  topColor: string;
+  topShade: string;
+  topHighlight: string;
+  bottomColor: string;
+  accentColor: string;
+  shoeColor: string;
+}[] = [
+  {
+    id: 'krem',
+    label: 'Krem',
+    topColor: '#CBB89D',
+    topShade: '#A69378',
+    topHighlight: '#E6D6BF',
+    bottomColor: '#6B503B',
+    accentColor: '#F4EFE4',
+    shoeColor: '#5B4230',
+  },
+  {
+    id: 'cokelat',
+    label: 'Cokelat',
+    topColor: '#8B684B',
+    topShade: '#694D36',
+    topHighlight: '#AD8869',
+    bottomColor: '#4F3E31',
+    accentColor: '#EFE6D5',
+    shoeColor: '#3E2E22',
+  },
+  {
+    id: 'abu',
+    label: 'Abu-abu',
+    topColor: '#878B90',
+    topShade: '#666A6F',
+    topHighlight: '#A7ACB2',
+    bottomColor: '#524A43',
+    accentColor: '#F2F0EB',
+    shoeColor: '#443830',
+  },
+  {
+    id: 'zaitun',
+    label: 'Hijau Zaitun',
+    topColor: '#727D58',
+    topShade: '#545D40',
+    topHighlight: '#929E76',
+    bottomColor: '#5B4B3B',
+    accentColor: '#F4EFE4',
+    shoeColor: '#49382B',
+  },
+];
+
+export const SENIOR_FEMALE_COLOR_VARIANTS: {
+  id: string;
+  label: string;
+  topColor: string;
+  topShade: string;
+  topHighlight: string;
+  bottomColor: string;
+  accentColor: string;
+  shoeColor: string;
+}[] = [
+  {
+    id: 'mawar',
+    label: 'Mawar Lembut',
+    topColor: '#B88D8D',
+    topShade: '#926B6B',
+    topHighlight: '#D4B0B0',
+    bottomColor: '#635657',
+    accentColor: '#F5EFE5',
+    shoeColor: '#4C3D39',
+  },
+  {
+    id: 'sage',
+    label: 'Hijau Sage',
+    topColor: '#8DA392',
+    topShade: '#6A7F6E',
+    topHighlight: '#B0C4B4',
+    bottomColor: '#5C574E',
+    accentColor: '#F5F1E8',
+    shoeColor: '#4B4138',
+  },
+  {
+    id: 'krem',
+    label: 'Krem Hangat',
+    topColor: '#CCB89E',
+    topShade: '#A6937A',
+    topHighlight: '#E6D6C0',
+    bottomColor: '#6C594B',
+    accentColor: '#FAF5EB',
+    shoeColor: '#4F3E32',
+  },
+  {
+    id: 'lavender',
+    label: 'Lavender',
+    topColor: '#9C94AC',
+    topShade: '#79718A',
+    topHighlight: '#BEB7CC',
+    bottomColor: '#534F5B',
+    accentColor: '#F4F1F6',
+    shoeColor: '#413C46',
+  },
+];
+
 export const OUTFIT_COLLECTION: OutfitDefinition[] = [
   // Rumah & Kasual
   {
     id: 'piyama',
     label: 'Piyama',
     category: 'rumah_kasual',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar', 'Dewasa', 'Lansia'],
     summary: 'Setelan tidur katun garis lembut dengan kerah lipat dan kancing depan.',
     details: ['Kerah piyama lipat', '4 kancing depan', 'Saku dada kecil', 'Garis kain vertikal', 'Sandal rumah empuk'],
     topColor: '#5B7C99',
@@ -489,6 +597,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'kaus',
     label: 'Kaus Kasual',
     category: 'rumah_kasual',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar', 'Dewasa', 'Lansia'],
     summary: 'Kaus katun nyaman dengan jahitan bahu, manset lengan pendek, dan celana santai.',
     details: ['Kerah bulat rib', 'Jahitan tepi bawah', 'Saku samping celana', 'Sepatu kets kanvas'],
     topColor: '#75947B',
@@ -511,6 +621,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'hoodie',
     label: 'Hoodie',
     category: 'rumah_kasual',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar', 'Dewasa'],
     summary: 'Hoodie tebal dengan tali tudung, kantong kanguru depan, dan rib pergelangan.',
     details: ['Tudung belakang & tali serut', 'Kantong kanguru lebar', 'Rib manset & pinggang', 'Lipatan kain bahu'],
     topColor: '#B56B45',
@@ -533,6 +645,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'sweater',
     label: 'Sweater Rajut',
     category: 'rumah_kasual',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar', 'Dewasa', 'Lansia'],
     summary: 'Sweater rajut hangat bermotif tekstur ringan dengan kerah V lembut.',
     details: ['Tekstur rajut halus', 'Kerah V rib kontras', 'Manset lengan tebal', 'Celana chino hangat'],
     topColor: '#C99B58',
@@ -545,7 +659,7 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     bottomType: 'slacks',
     sleeveLength: 'long',
     buttons: 0,
-    hasBelt: true,
+    hasBelt: false,
     hasPockets: false,
     hasStitching: true,
     hasCuffs: true,
@@ -557,6 +671,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'kemeja',
     label: 'Kemeja Kerja',
     category: 'kerja_formal',
+    genderCategory: 'unisex',
+    ageGroups: ['Standar', 'Dewasa', 'Lansia'],
     summary: 'Kemeja lengan panjang tergulung rapi dengan sabuk kulit dan saku dada.',
     details: ['Kerah runcing rapi', 'Plaket 5 kancing', 'Saku dada & pena', 'Ikat pinggang kulit'],
     topColor: '#D9E1E8',
@@ -580,6 +696,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'jas_kantor',
     label: 'Jas Kantor',
     category: 'kerja_formal',
+    genderCategory: 'male',
+    ageGroups: ['Standar', 'Dewasa', 'Lansia'],
     summary: 'Setelan jas bisnis berkerah lapel, dasi kain, dan kancing kuningan halus.',
     details: ['Kerah lapel berlipat', 'Kemeja dalam & dasi', 'Saku paspol & sapu tangan', 'Pantofel kulit gelap'],
     topColor: '#323A45',
@@ -603,8 +721,10 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'blus',
     label: 'Blus Kerja',
     category: 'kerja_formal',
+    genderCategory: 'female',
+    ageGroups: ['Standar', 'Dewasa', 'Lansia'],
     summary: 'Blus potongan lembut dengan kerah bulat lipit, sabuk kecil, dan kartu identitas.',
-    details: ['Kerah peter-pan halus', 'Kancing mutiara kecil', 'Lanyard identitas kerja', 'Rok/celana kerja rapi'],
+    details: ['Kerah peter-pan halus', 'Kancing mutiara kecil', 'Lanyard identitas kerja', 'Rok kerja rapi'],
     topColor: '#C98982',
     topShade: '#A2665F',
     topHighlight: '#E3ABA4',
@@ -626,6 +746,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'formal',
     label: 'Pakaian Formal',
     category: 'kerja_formal',
+    genderCategory: 'male',
+    ageGroups: ['Standar', 'Dewasa', 'Lansia'],
     summary: 'Setelan acara resmi double-breasted beraksen emas dan jahitan presisi.',
     details: ['Kerah formal ganda', 'Kancing emas dua baris', 'Saku dada formal', 'Sepatu kulit mengilap'],
     topColor: '#23242B',
@@ -648,11 +770,38 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
 
   // Pendidikan
   {
-    id: 'seragam_sekolah',
-    label: 'Seragam Sekolah',
+    id: 'seragam_sekolah_laki',
+    label: 'Seragam Sekolah Laki',
     category: 'pendidikan',
-    summary: 'Kemeja putih berkerah dengan dasi, emblem saku, dan rok/celana lipit biru navy.',
-    details: ['Kerah kemeja + dasi', 'Saku dada beremblem', 'Ikat pinggang hitam', 'Sepatu sekolah hitam'],
+    genderCategory: 'male',
+    ageGroups: ['Anak', 'Standar'],
+    summary: 'Kemeja putih berkerah dengan dasi navy dan celana panjang biru navy rapi.',
+    details: ['Kerah kemeja + dasi', 'Saku dada beremblem', 'Celana panjang navy', 'Sepatu sekolah hitam'],
+    topColor: '#EFECE6',
+    topShade: '#CFCBC2',
+    topHighlight: '#FFFFFF',
+    accentColor: '#2C4975',
+    bottomColor: '#2C4975',
+    shoeColor: '#2A2524',
+    collar: 'shirt',
+    bottomType: 'trousers',
+    sleeveLength: 'short',
+    buttons: 4,
+    hasBelt: true,
+    hasPockets: true,
+    hasStitching: true,
+    hasCuffs: false,
+    texture: 'none',
+    accessory: 'tie',
+  },
+  {
+    id: 'seragam_sekolah_perempuan',
+    label: 'Seragam Sekolah Prp',
+    category: 'pendidikan',
+    genderCategory: 'female',
+    ageGroups: ['Anak', 'Standar'],
+    summary: 'Kemeja putih berkerah dengan dasi dan rok lipit biru navy (opsional celana sesuai storyboard).',
+    details: ['Kerah kemeja + dasi', 'Saku dada beremblem', 'Rok lipit biru navy', 'Sepatu sekolah hitam'],
     topColor: '#EFECE6',
     topShade: '#CFCBC2',
     topHighlight: '#FFFFFF',
@@ -671,10 +820,37 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     accessory: 'tie',
   },
   {
+    id: 'seragam_sekolah',
+    label: 'Seragam Sekolah Auto',
+    category: 'pendidikan',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar'],
+    summary: 'Menyesuaikan otomatis: celana untuk laki-laki dan rok lipit untuk perempuan.',
+    details: ['Auto-fit celana/rok', 'Kerah kemeja + dasi', 'Ikat pinggang hitam', 'Sepatu sekolah hitam'],
+    topColor: '#EFECE6',
+    topShade: '#CFCBC2',
+    topHighlight: '#FFFFFF',
+    accentColor: '#2C4975',
+    bottomColor: '#2C4975',
+    shoeColor: '#2A2524',
+    collar: 'shirt',
+    bottomType: 'trousers',
+    sleeveLength: 'short',
+    buttons: 4,
+    hasBelt: true,
+    hasPockets: true,
+    hasStitching: true,
+    hasCuffs: false,
+    texture: 'none',
+    accessory: 'tie',
+  },
+  {
     id: 'seragam_guru',
     label: 'Seragam Guru',
     category: 'pendidikan',
-    summary: 'Seragam cokelat khaki rapi khas pendidik dengan saku tutup, lanyard, dan papan catatan.',
+    genderCategory: 'unisex',
+    ageGroups: ['Standar', 'Dewasa', 'Lansia'],
+    summary: 'Seragam cokelat khaki rapi khas pendidik dengan saku tutup dan lanyard.',
     details: ['Kerah safari rapi', 'Dua saku dada berkancing', 'Lanyard kartu guru', 'Ikat pinggang gelap'],
     topColor: '#AE9068',
     topShade: '#876D4A',
@@ -699,6 +875,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'dokter',
     label: 'Seragam Dokter',
     category: 'profesi',
+    genderCategory: 'unisex',
+    ageGroups: ['Standar', 'Dewasa', 'Lansia'],
     summary: 'Jas lab putih panjang di atas scrub biru, lengkap dengan stetoskop dan pena saku.',
     details: ['Jas panjang berkerah lapel', 'Stetoskop melingkar leher', 'Saku dalam & pena', 'Scrub medis di dalam'],
     topColor: '#F3F4F1',
@@ -723,6 +901,8 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'perawat',
     label: 'Seragam Perawat',
     category: 'profesi',
+    genderCategory: 'unisex',
+    ageGroups: ['Standar', 'Dewasa'],
     summary: 'Setelan scrub lembut beraksen medis, topi perawat putih, dan saku alat praktis.',
     details: ['Topi perawat palang merah', 'Kerah V ergonomis', 'Dua saku bawah lebar', 'Lanyard rumah sakit'],
     topColor: '#6EB0B8',
@@ -747,7 +927,9 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'polisi',
     label: 'Seragam Polisi',
     category: 'profesi',
-    summary: 'Seragam tugas cokelat gelap dengan topi dinas, lencana dada, epolets, dan sabuk utilitas.',
+    genderCategory: 'unisex',
+    ageGroups: ['Standar', 'Dewasa'],
+    summary: 'Seragam tugas cokelat gelap dengan topi dinas, lencana dada, dan sabuk utilitas.',
     details: ['Topi dinas bervisior', 'Lencana emas dada kiri', 'Sabuk utilitas lebar', 'Sepatu bot kulit hitam'],
     topColor: '#5A5042',
     topShade: '#3E372D',
@@ -771,8 +953,10 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'koki',
     label: 'Seragam Koki',
     category: 'profesi',
-    summary: 'Jaket koki putih double-breasted, topi toque tinggi, celemek dapur, dan celana kotak.',
-    details: ['Topi koki toque berlipit', 'Kancing dua baris', 'Celemek kain cokelat tua', 'Celana motif kotak'],
+    genderCategory: 'unisex',
+    ageGroups: ['Standar', 'Dewasa', 'Lansia'],
+    summary: 'Jaket koki putih double-breasted, topi toque tinggi, dan celemek dapur.',
+    details: ['Topi koki toque berlipit', 'Kancing dua baris', 'Celemek kain cokelat tua', 'Celana panjang rapi'],
     topColor: '#F5F3EE',
     topShade: '#D3CFC6',
     topHighlight: '#FFFFFF',
@@ -797,7 +981,9 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'olahraga',
     label: 'Pakaian Olahraga',
     category: 'aktivitas_cuaca',
-    summary: 'Jersey atletik bernapas dengan garis samping, ikat kepala, dan sepatu lari.',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar', 'Dewasa', 'Lansia'],
+    summary: 'Jersey atletik bernapas dengan garis samping dan sepatu lari.',
     details: ['Kerah atletik kontras', 'Strip bahu & sisi', 'Celana pendek lari', 'Sepatu kets olahraga'],
     topColor: '#C45345',
     topShade: '#943A2F',
@@ -814,12 +1000,13 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     hasStitching: true,
     hasCuffs: false,
     texture: 'stripe',
-    accessory: 'headband',
   },
   {
     id: 'jas_hujan',
     label: 'Jas Hujan',
     category: 'aktivitas_cuaca',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar', 'Dewasa', 'Lansia'],
     summary: 'Mantel hujan tahan air berpermukaan kilap dengan tudung kuning, kancing jepret, dan bot.',
     details: ['Tudung hujan lebar', 'Kilap material vinil', 'Saku tutup tahan air', 'Sepatu bot karet'],
     topColor: '#E0B23A',
@@ -845,7 +1032,9 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
     id: 'musim_dingin',
     label: 'Pakaian Musim Dingin',
     category: 'aktivitas_cuaca',
-    summary: 'Jaket puffer berlapis tebal dengan kupluk rajut, syal panjang hangat, dan sarung tangan.',
+    genderCategory: 'unisex',
+    ageGroups: ['Anak', 'Standar', 'Dewasa', 'Lansia'],
+    summary: 'Jaket puffer berlapis tebal dengan kupluk rajut dan syal panjang hangat.',
     details: ['Jaket puffer berlapis', 'Kupluk rajut hangat', 'Syal wol berjumbai', 'Sepatu bot musim dingin'],
     topColor: '#4E6B5C',
     topShade: '#354C40',
@@ -868,27 +1057,57 @@ export const OUTFIT_COLLECTION: OutfitDefinition[] = [
   // Usia
   {
     id: 'pakaian_lansia',
-    label: 'Pakaian Lansia',
+    label: 'Cardigan Lansia Laki',
     category: 'usia',
-    summary: 'Kardigan rajut klasik hangat di atas kemeja lembut, topi datar opsional, dan tongkat kayu.',
-    details: ['Kardigan rajut berkancing', 'Kerah kemeja lembut', 'Saku samping bawah', 'Tongkat bantu kayu'],
-    topColor: '#7A6857',
-    topShade: '#5A4B3D',
-    topHighlight: '#9A8876',
-    accentColor: '#E5DCCB',
-    bottomColor: '#4D4B49',
-    shoeColor: '#433329',
+    genderCategory: 'male',
+    ageGroups: ['Lansia'],
+    summary: 'Cardigan rajut krem kecokelatan di atas kemeja sederhana, celana cokelat, dan sepatu kasual.',
+    details: ['Cardigan krem rajut', 'Kemeja sederhana di dalam', 'Celana panjang cokelat', 'Sepatu kasual nyaman', 'Tanpa topi default'],
+    topColor: '#CBB89D',
+    topShade: '#A69378',
+    topHighlight: '#E6D6BF',
+    accentColor: '#F4EFE4',
+    bottomColor: '#6B503B',
+    shoeColor: '#5B4230',
     collar: 'vneck',
     bottomType: 'slacks',
     sleeveLength: 'long',
     buttons: 4,
-    hasBelt: true,
+    hasBelt: false,
     hasPockets: true,
     hasStitching: true,
     hasCuffs: true,
     texture: 'knit',
-    hat: 'flat_cap',
-    accessory: 'cane',
+    hat: 'none',
+    accessory: 'none',
+    cardiganLayered: true,
+  },
+  {
+    id: 'pakaian_lansia_wanita',
+    label: 'Blus & Rok Lansia',
+    category: 'usia',
+    genderCategory: 'female',
+    ageGroups: ['Lansia'],
+    summary: 'Cardigan lembut bermotif natural di atas blus krem, rok panjang santun, tanpa topi default.',
+    details: ['Cardigan & blus lembut', 'Motif flora natural halus', 'Rok panjang semata kaki', 'Sepatu datar nyaman', 'Tanpa topi default'],
+    topColor: '#B88D8D',
+    topShade: '#926B6B',
+    topHighlight: '#D4B0B0',
+    accentColor: '#F5EFE5',
+    bottomColor: '#635657',
+    shoeColor: '#4C3D39',
+    collar: 'peter_pan',
+    bottomType: 'long_skirt',
+    sleeveLength: 'long',
+    buttons: 4,
+    hasBelt: false,
+    hasPockets: true,
+    hasStitching: true,
+    hasCuffs: true,
+    texture: 'floral',
+    hat: 'none',
+    accessory: 'none',
+    cardiganLayered: true,
   },
 ];
 
@@ -1110,4 +1329,29 @@ export function getLighting(id: string): LightingDefinition {
 
 export function getEnvironment(id: string): EnvironmentDefinition {
   return ENVIRONMENT_COLLECTION.find((e) => e.id === id) ?? ENVIRONMENT_COLLECTION[0];
+}
+
+export function getArchetypeGender(id: string): OutfitGenderCategory {
+  if (id === 'female_std' || id === 'female_adult' || id === 'girl' || id === 'senior_female') {
+    return 'female';
+  }
+  if (id === 'adult_neutral') return 'unisex';
+  return 'male';
+}
+
+export function isOutfitCompatible(outfitId: OutfitId, characterId: string): boolean {
+  const outfit = getOutfit(outfitId);
+  const arch = getArchetype(characterId);
+  const archGender = getArchetypeGender(characterId);
+  if (!outfit.ageGroups.includes(arch.ageGroup)) return false;
+  if (outfit.genderCategory === 'unisex' || archGender === 'unisex') {
+    // Even for neutral adults, skip female-specific skirt uniforms unless explicitly chosen
+    if (archGender === 'unisex' && outfit.genderCategory === 'female') return false;
+    return true;
+  }
+  return outfit.genderCategory === archGender;
+}
+
+export function getCompatibleOutfits(characterId: string): OutfitDefinition[] {
+  return OUTFIT_COLLECTION.filter((o) => isOutfitCompatible(o.id, characterId));
 }

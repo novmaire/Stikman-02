@@ -169,6 +169,8 @@ export type OutfitCategoryId =
   | 'aktivitas_cuaca'
   | 'usia';
 
+export type OutfitGenderCategory = 'male' | 'female' | 'unisex';
+
 export type OutfitId =
   | 'piyama'
   | 'kaus'
@@ -179,6 +181,8 @@ export type OutfitId =
   | 'blus'
   | 'formal'
   | 'seragam_sekolah'
+  | 'seragam_sekolah_laki'
+  | 'seragam_sekolah_perempuan'
   | 'seragam_guru'
   | 'dokter'
   | 'perawat'
@@ -187,7 +191,8 @@ export type OutfitId =
   | 'olahraga'
   | 'jas_hujan'
   | 'musim_dingin'
-  | 'pakaian_lansia';
+  | 'pakaian_lansia'
+  | 'pakaian_lansia_wanita';
 
 export type EnvironmentId =
   | 'kamar_tidur'
@@ -259,6 +264,8 @@ export interface OutfitDefinition {
   id: OutfitId;
   label: string;
   category: OutfitCategoryId;
+  genderCategory: OutfitGenderCategory;
+  ageGroups: CharacterArchetype['ageGroup'][];
   summary: string;
   details: string[];
   topColor: string;
@@ -268,18 +275,19 @@ export interface OutfitDefinition {
   bottomColor: string;
   shoeColor: string;
   collar: 'none' | 'crew' | 'vneck' | 'polo' | 'shirt' | 'lapel' | 'hood' | 'scarf' | 'peter_pan' | 'double_breast' | 'mandarin';
-  bottomType: 'trousers' | 'shorts' | 'skirt' | 'pajama_pants' | 'pleated_skirt' | 'slacks' | 'leggings';
+  bottomType: 'trousers' | 'shorts' | 'skirt' | 'long_skirt' | 'pajama_pants' | 'pleated_skirt' | 'slacks' | 'leggings';
   sleeveLength: 'short' | 'mid' | 'long' | 'rolled';
   buttons: number;
   hasBelt: boolean;
   hasPockets: boolean;
   hasStitching: boolean;
   hasCuffs: boolean;
-  texture: 'none' | 'stripe' | 'knit' | 'plaid' | 'quilt' | 'gloss';
+  texture: 'none' | 'stripe' | 'knit' | 'plaid' | 'quilt' | 'gloss' | 'floral';
   hat?: 'none' | 'police_cap' | 'chef_toque' | 'nurse_cap' | 'beanie' | 'rain_hood' | 'flat_cap';
   accessory?: 'none' | 'tie' | 'stethoscope' | 'badge' | 'apron' | 'lanyard' | 'cane' | 'watch' | 'headband' | 'clipboard';
   glossy?: boolean;
   coatLong?: boolean;
+  cardiganLayered?: boolean;
 }
 
 export interface EnvironmentDefinition {

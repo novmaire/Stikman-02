@@ -243,23 +243,9 @@ function drawCharacterFace(ctx: CanvasRenderingContext2D, cfg: FaceConfig): void
     ctx.restore();
   }
 
-  if (sweat || expression === 'flustered' || expression === 'panicked') {
-    const dropBob = (time * 1.8) % 1;
-    ctx.save();
-    ctx.fillStyle = '#8ED0FF';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = 2.6;
-    const sx = -16;
-    const sy = -18 + dropBob * 7;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy - 7);
-    ctx.quadraticCurveTo(sx + 6, sy + 2, sx, sy + 6);
-    ctx.quadraticCurveTo(sx - 6, sy + 2, sx, sy - 7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
+  // Graphic expression symbols (sweat drops, ?, !, Z) permanently removed.
+  // Emotions are conveyed strictly via eyes, lids, brows, mouth, and posture.
+  void sweat;
 
   const drawOpenEye = (cx: number, cy: number, rx: number, ry: number, lidDrop = 0) => {
     ctx.save();
@@ -348,13 +334,8 @@ function drawCharacterFace(ctx: CanvasRenderingContext2D, cfg: FaceConfig): void
     ctx.fill();
     ctx.restore();
   } else if (expression === 'teary') {
-    drawOpenEye(eyeX1, eyeY + 1, 6.0, 6.6, 0.2);
-    drawOpenEye(eyeX2, eyeY + 1, 6.0, 6.6, 0.2);
-    ctx.fillStyle = '#92D5FF';
-    ctx.beginPath();
-    ctx.ellipse(eyeX1 - 2, eyeY + 7, 3.4, 2.2, 0, 0, Math.PI * 2);
-    ctx.ellipse(eyeX2 + 2, eyeY + 7, 3.4, 2.2, 0, 0, Math.PI * 2);
-    ctx.fill();
+    drawOpenEye(eyeX1, eyeY + 1, 6.0, 6.6, 0.24);
+    drawOpenEye(eyeX2, eyeY + 1, 6.0, 6.6, 0.24);
   } else if (
     expression === 'drowsy' ||
     expression === 'exhausted' ||
