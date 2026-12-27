@@ -355,18 +355,18 @@ export const UjiAnimasiStage: React.FC = () => {
         const L = getLighting(st.lightingId);
         const anchors = env.stageAnchors;
 
-        // Compute Pengujian 01 exact 8-second choreography
+        // Compute Pengujian 01 exact 8-second choreography (strictly Front / 3/4 Left / 3/4 Right)
         let malePos: [number, number, number] = [...anchors.maleSeat];
         let malePose: CharacterPose = 'sitting';
-        let maleAngle: CharacterAngle = 'three_quarter';
-        let maleFacing: 1 | -1 = 1;
+        let maleAngle: CharacterAngle = 'three_quarter_right';
+        const maleFacing: 1 | -1 = 1;
         let maleStandUp: number | undefined = undefined;
         let maleLookX = 0;
 
         let femalePos: [number, number, number] = [...anchors.femaleStand];
         let femalePose: CharacterPose = 'standing';
-        let femaleAngle: CharacterAngle = 'three_quarter';
-        let femaleFacing: 1 | -1 = -1;
+        let femaleAngle: CharacterAngle = 'three_quarter_left';
+        const femaleFacing: 1 | -1 = 1;
         let femaleLookX = 0;
 
         let maleExp = st.expression;
@@ -378,10 +378,8 @@ export const UjiAnimasiStage: React.FC = () => {
             malePos = [...anchors.maleSeat];
             malePose = 'sitting';
             maleStandUp = 0;
-            maleAngle = 'three_quarter';
-            maleFacing = 1;
-            femaleAngle = 'three_quarter';
-            femaleFacing = -1;
+            maleAngle = 'three_quarter_right';
+            femaleAngle = 'three_quarter_left';
             if (st.expression === 'netral') {
               maleExp = 'mengantuk';
               femaleExp = 'netral';
@@ -397,13 +395,13 @@ export const UjiAnimasiStage: React.FC = () => {
             ];
             malePose = 'standing';
             maleStandUp = p;
-            maleAngle = 'three_quarter';
-            maleFacing = 1;
+            maleAngle = 'three_quarter_right';
+            femaleAngle = 'three_quarter_left';
             if (st.expression === 'netral') {
               maleExp = p < 0.5 ? 'mengantuk' : 'netral';
             }
           } else if (t < 7.0) {
-            // 4-7s: Male character walks naturally toward female character
+            // 4-7s: Male character walks naturally toward female character in 3/4 Right view
             const p = easeInOut((t - 4.0) / 3.0);
             malePos = [
               lerp(anchors.maleStandStart[0], anchors.maleWalkEnd[0], p),
@@ -411,20 +409,16 @@ export const UjiAnimasiStage: React.FC = () => {
               lerp(anchors.maleStandStart[2], anchors.maleWalkEnd[2], p),
             ];
             malePose = 'walking';
-            maleAngle = 'side';
-            maleFacing = 1;
-            femaleAngle = 'three_quarter';
-            femaleFacing = -1;
+            maleAngle = 'three_quarter_right';
+            femaleAngle = 'three_quarter_left';
           } else {
             // 7-8s: Both stop and turn to look at each other
             malePos = [...anchors.maleWalkEnd];
             malePose = 'standing';
-            maleAngle = 'three_quarter';
-            maleFacing = 1;
-            maleLookX = 0.55;
-            femaleAngle = 'three_quarter';
-            femaleFacing = -1;
-            femaleLookX = -0.55;
+            maleAngle = 'three_quarter_right';
+            maleLookX = 0.45;
+            femaleAngle = 'three_quarter_left';
+            femaleLookX = -0.45;
             if (st.expression === 'netral') {
               maleExp = 'senang';
               femaleExp = 'senang';
@@ -441,8 +435,8 @@ export const UjiAnimasiStage: React.FC = () => {
             malePos = [anchors.maleStandStart[0] + 0.5, anchors.maleStandStart[1], anchors.maleStandStart[2]];
             femalePos = [anchors.femaleStand[0] - 0.3, anchors.femaleStand[1], anchors.femaleStand[2] + 0.4];
           }
-          maleAngle = st.animMode === 'walking' || st.animMode === 'running' ? 'side' : 'three_quarter';
-          femaleAngle = maleAngle;
+          maleAngle = 'three_quarter_right';
+          femaleAngle = 'three_quarter_left';
         }
 
         // Update 2D textures onto depth-tested 3D billboard meshes

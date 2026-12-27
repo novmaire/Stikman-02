@@ -36,16 +36,15 @@ import { NPC_LOCATION_OPTIONS, generateCharacterCrowd } from './variationSystem'
 type ViewMode = 'compare9' | 'single' | 'exp15' | 'hair20' | 'crowd30';
 
 const ANGLE_OPTIONS: { id: CharacterAngle; label: string }[] = [
-  { id: 'front', label: 'Depan' },
-  { id: 'three_quarter', label: '3/4' },
-  { id: 'side', label: 'Samping' },
-  { id: 'back', label: 'Belakang' },
+  { id: 'three_quarter_left', label: '3/4 Left' },
+  { id: 'front', label: 'Front' },
+  { id: 'three_quarter_right', label: '3/4 Right' },
 ];
 
 const GALLERY_ANGLE_OPTIONS: { id: CharacterAngle; label: string }[] = [
-  { id: 'front', label: 'Depan' },
-  { id: 'side', label: 'Samping' },
-  { id: 'back', label: 'Belakang' },
+  { id: 'three_quarter_left', label: '3/4 Left' },
+  { id: 'front', label: 'Front' },
+  { id: 'three_quarter_right', label: '3/4 Right' },
 ];
 
 function mergeBounds(a: HairBounds, b: HairBounds): HairBounds {
@@ -349,7 +348,7 @@ export const KarakterPreview: React.FC = () => {
     [characterId, seniorVariantId, seniorFemaleVariantId]
   );
 
-  // Uniform bounds for ALL 15 expression cards so head size is 100% consistent across every box
+  // Uniform bounds for ALL 16 expression cards so head size is 100% consistent across every box
   const expUniformBounds = useMemo<HairBounds>(() => {
     const baseFace: HairBounds = { top: 1.24, bottom: 1.14, left: 1.18, right: 1.18 };
     const withHair = mergeBounds(baseFace, getHairBounds(activeHairId, 'front'));
@@ -507,7 +506,7 @@ export const KarakterPreview: React.FC = () => {
             outfitId: npc.outfitId,
             expression: npc.expression,
             pose: npc.pose,
-            angle: idx % 3 === 0 ? 'three_quarter' : 'front',
+            angle: idx % 3 === 0 ? 'three_quarter_left' : idx % 3 === 1 ? 'front' : 'three_quarter_right',
             skinToneOverride: npc.skinTone,
             hairId: npc.hairId,
             hairColor: npc.hairColor,
@@ -653,7 +652,7 @@ export const KarakterPreview: React.FC = () => {
               [
                 { id: 'compare9', label: 'Semua 9' },
                 { id: 'single', label: 'Detail 1' },
-                { id: 'exp15', label: '15 Ekspresi' },
+                { id: 'exp15', label: '16 Ekspresi' },
                 { id: 'hair20', label: 'Galeri Rambut' },
                 { id: 'crowd30', label: '30+ Variasi' },
               ] as { id: ViewMode; label: string }[]
@@ -674,11 +673,11 @@ export const KarakterPreview: React.FC = () => {
           </div>
 
           {viewMode === 'exp15' ? (
-            /* Responsive 15 Expressions Gallery — 3 cols on mobile, 5 cols on desktop */
+            /* Responsive 16 Expressions Gallery — 3 cols on mobile, 4 cols on desktop */
             <div className="rounded-xl border border-white/10 bg-[#DDD3C5] p-2.5 sm:p-3">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="text-xs font-semibold text-[#231B18]">
-                  15 Ekspresi · <span className="font-normal text-[#5A4841]">{arch.label}</span>
+                  16 Ekspresi · <span className="font-normal text-[#5A4841]">{arch.label}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -701,9 +700,10 @@ export const KarakterPreview: React.FC = () => {
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 sm:gap-2.5">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-2.5">
                 {EXPRESSION_OPTIONS.map((exp, idx) => {
                   const isSelected = exp.id === expression;
+                  const isCrying = exp.id === 'menangis_ringan' || exp.id === 'menangis';
                   return (
                     <div
                       key={exp.id}
@@ -738,7 +738,7 @@ export const KarakterPreview: React.FC = () => {
                             forceBlink={blinkPulse}
                             animSeed={idx * 0.25}
                             padRatio={0.07}
-                            animate={isTalking}
+                            animate={isTalking || isCrying}
                           />
                         </div>
                         <div
@@ -766,7 +766,7 @@ export const KarakterPreview: React.FC = () => {
               </div>
             </div>
           ) : viewMode === 'hair20' ? (
-            /* Responsive 40 Hairstyles Gallery — auto-framed per hairstyle, full name, Depan/Samping/Belakang */
+            /* Responsive 40 Hairstyles Gallery — auto-framed per hairstyle, full name, 3/4 Left · Front · 3/4 Right */
             <div className="rounded-xl border border-white/10 bg-[#DDD3C5] p-2.5 sm:p-3">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex items-center gap-1 rounded-lg bg-[#231B18]/10 p-0.5">
@@ -1123,10 +1123,10 @@ export const KarakterPreview: React.FC = () => {
             </div>
           </div>
 
-          {/* 15 Expressions + Live Blink & Emotion-Preserving Talk */}
+          {/* 16 Expressions + Live Blink & Emotion-Preserving Talk */}
           <div className="border-t border-white/10 pt-3.5">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#F4F3EE]">15 Ekspresi & Uji Wajah</span>
+              <span className="text-xs font-semibold text-[#F4F3EE]">16 Ekspresi & Uji Wajah</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -1169,17 +1169,17 @@ export const KarakterPreview: React.FC = () => {
           {/* Angle & Pose */}
           <div className="grid grid-cols-2 gap-3 border-t border-white/10 pt-3.5">
             <div>
-              <span className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">Sudut</span>
-              <div className="grid grid-cols-2 gap-1">
+              <span className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">Orientasi</span>
+              <div className="grid grid-cols-3 gap-1">
                 {ANGLE_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => {
                       setAngle(opt.id);
-                      if (opt.id !== 'three_quarter') setHairGalleryAngle(opt.id);
+                      setHairGalleryAngle(opt.id);
                     }}
-                    className={`min-h-[32px] rounded-md px-1 text-[11px] font-medium ${
+                    className={`min-h-[34px] rounded-md px-1 text-[10px] font-medium whitespace-nowrap ${
                       angle === opt.id
                         ? 'bg-[#F6C453] text-[#090A0F]'
                         : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
@@ -1354,7 +1354,7 @@ export const KarakterPreview: React.FC = () => {
         </div>
       )}
 
-      {/* Enlarged Hair 3-Angle Comparison Modal (Depan / Samping / Belakang) */}
+      {/* Enlarged Hair 3-Angle Comparison Modal (3/4 Left / Front / 3/4 Right) */}
       {zoomHairItem && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
@@ -1368,7 +1368,7 @@ export const KarakterPreview: React.FC = () => {
               <div>
                 <h3 className="text-sm font-bold text-[#F4F3EE]">{zoomHairItem.label}</h3>
                 <p className="text-[11px] text-[#9EA3B3]">
-                  {zoomHairItem.group === 'male' ? 'Koleksi Laki-laki' : 'Koleksi Perempuan'} · Depan, Samping, dan Belakang
+                  {zoomHairItem.group === 'male' ? 'Koleksi Laki-laki' : 'Koleksi Perempuan'} · 3/4 Left, Front, dan 3/4 Right
                 </p>
               </div>
               <button

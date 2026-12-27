@@ -17,7 +17,7 @@ export type EyeStyle = 'dot' | 'oval' | 'almond' | 'narrow' | 'wide';
 
 export type BrowStyle = 'thick_flat' | 'soft_arch' | 'angled' | 'bushy' | 'thin_high';
 
-export type CharacterAngle = 'front' | 'three_quarter' | 'side' | 'back';
+export type CharacterAngle = 'front' | 'three_quarter_left' | 'three_quarter_right';
 
 export type CharacterPose =
   | 'standing'
@@ -44,6 +44,7 @@ export type CharacterExpression =
   | 'kaget_ringan'
   | 'sinis'
   | 'senyum_tipis'
+  | 'menangis_ringan'
   | 'menangis'
   // Legacy aliases kept for backwards compatibility
   | 'bahagia'
@@ -192,7 +193,28 @@ export type OutfitId =
   | 'jas_hujan'
   | 'musim_dingin'
   | 'pakaian_lansia'
-  | 'pakaian_lansia_wanita';
+  | 'pakaian_lansia_wanita'
+  // 20 dedicated female outfits
+  | 'f_tunik_kasual'
+  | 'f_cardigan_rajut'
+  | 'f_dress_santai'
+  | 'f_kemeja_oversize'
+  | 'f_sweater_turtleneck'
+  | 'f_blazer_kantor'
+  | 'f_gaun_formal'
+  | 'f_kebaya_modern'
+  | 'f_seragam_sma'
+  | 'f_seragam_pramuka'
+  | 'f_outfit_kuliah'
+  | 'f_dokter_wanita'
+  | 'f_guru_wanita'
+  | 'f_chef_wanita'
+  | 'f_olahraga_jogging'
+  | 'f_olahraga_tenis'
+  | 'f_daster_rumah'
+  | 'f_piyama_wanita'
+  | 'f_kebaya_harian_lansia'
+  | 'f_jaket_rajut_lansia';
 
 export type EnvironmentId =
   | 'kamar_tidur'
@@ -274,7 +296,7 @@ export interface OutfitDefinition {
   accentColor: string;
   bottomColor: string;
   shoeColor: string;
-  collar: 'none' | 'crew' | 'vneck' | 'polo' | 'shirt' | 'lapel' | 'hood' | 'scarf' | 'peter_pan' | 'double_breast' | 'mandarin';
+  collar: 'none' | 'crew' | 'vneck' | 'polo' | 'shirt' | 'lapel' | 'hood' | 'scarf' | 'peter_pan' | 'double_breast' | 'mandarin' | 'turtleneck' | 'sweetheart' | 'boat' | 'wrap_kebaya';
   bottomType: 'trousers' | 'shorts' | 'skirt' | 'long_skirt' | 'pajama_pants' | 'pleated_skirt' | 'slacks' | 'leggings';
   sleeveLength: 'short' | 'mid' | 'long' | 'rolled';
   buttons: number;
@@ -282,12 +304,17 @@ export interface OutfitDefinition {
   hasPockets: boolean;
   hasStitching: boolean;
   hasCuffs: boolean;
-  texture: 'none' | 'stripe' | 'knit' | 'plaid' | 'quilt' | 'gloss' | 'floral';
+  texture: 'none' | 'stripe' | 'knit' | 'plaid' | 'quilt' | 'gloss' | 'floral' | 'batik' | 'polka';
   hat?: 'none' | 'police_cap' | 'chef_toque' | 'nurse_cap' | 'beanie' | 'rain_hood' | 'flat_cap';
   accessory?: 'none' | 'tie' | 'stethoscope' | 'badge' | 'apron' | 'lanyard' | 'cane' | 'watch' | 'headband' | 'clipboard';
   glossy?: boolean;
   coatLong?: boolean;
   cardiganLayered?: boolean;
+  dressFlare?: boolean;
+  vestLayered?: boolean;
+  neckScarf?: boolean;
+  zipFront?: boolean;
+  sashBow?: boolean;
 }
 
 export interface EnvironmentDefinition {

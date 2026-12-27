@@ -108,19 +108,20 @@ function drawTorsoPath(
   bottomY: number,
   topW: number,
   bottomW: number,
-  coatLong?: boolean
+  coatLong?: boolean,
+  dressFlare?: boolean
 ): void {
   const h = bottomY - topY;
-  const extendedBottom = coatLong ? bottomY + h * 0.22 : bottomY;
+  const extendedBottom = coatLong ? bottomY + h * 0.22 : dressFlare ? bottomY + h * 0.08 : bottomY;
   const halfT = topW / 2;
-  const halfB = (coatLong ? bottomW * 1.1 : bottomW) / 2;
+  const halfB = (dressFlare ? bottomW * 1.18 : coatLong ? bottomW * 1.1 : bottomW) / 2;
   ctx.beginPath();
   ctx.moveTo(cx - halfT * 0.65, topY);
   ctx.quadraticCurveTo(cx, topY - h * 0.08, cx + halfT * 0.65, topY);
   ctx.bezierCurveTo(
     cx + halfT * 1.06,
     topY + h * 0.05,
-    cx + halfB * 1.1,
+    cx + (dressFlare ? halfB * 0.86 : halfB * 1.1),
     extendedBottom - h * 0.22,
     cx + halfB * 0.94,
     extendedBottom - h * 0.08
@@ -128,7 +129,7 @@ function drawTorsoPath(
   ctx.quadraticCurveTo(cx + halfB * 0.72, extendedBottom + h * 0.06, cx, extendedBottom + h * 0.06);
   ctx.quadraticCurveTo(cx - halfB * 0.72, extendedBottom + h * 0.06, cx - halfB * 0.94, extendedBottom - h * 0.08);
   ctx.bezierCurveTo(
-    cx - halfB * 1.1,
+    cx - (dressFlare ? halfB * 0.86 : halfB * 1.1),
     extendedBottom - h * 0.22,
     cx - halfT * 1.06,
     topY + h * 0.05,
@@ -270,6 +271,58 @@ function drawOutfitTexture(
       ctx.arc(fx, fy, Math.max(1.2, torsoW * 0.022), 0, Math.PI * 2);
       ctx.fill();
     });
+  } else if (outfit.texture === 'plaid') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = Math.max(1, lineW * 0.45);
+    const stepX = torsoW * 0.22;
+    const stepY = h * 0.22;
+    for (let x = cx - torsoW * 0.6; x <= cx + torsoW * 0.6; x += stepX) {
+      ctx.beginPath();
+      ctx.moveTo(x, topY - h * 0.1);
+      ctx.lineTo(x, bottomY + h * 0.35);
+      ctx.stroke();
+    }
+    for (let y = topY; y <= bottomY + h * 0.25; y += stepY) {
+      ctx.beginPath();
+      ctx.moveTo(cx - torsoW * 0.65, y);
+      ctx.lineTo(cx + torsoW * 0.65, y);
+      ctx.stroke();
+    }
+  } else if (outfit.texture === 'batik') {
+    // Classic soft geometric parang/kawung-inspired Indonesian batik pattern
+    ctx.strokeStyle = 'rgba(242, 229, 198, 0.34)';
+    ctx.lineWidth = Math.max(0.9, lineW * 0.4);
+    for (let r = 0; r < 5; r++) {
+      const y = topY + h * (0.14 + r * 0.22);
+      const xOff = r % 2 === 0 ? 0 : torsoW * 0.14;
+      for (let x = cx - torsoW * 0.55 + xOff; x <= cx + torsoW * 0.55; x += torsoW * 0.28) {
+        ctx.beginPath();
+        ctx.moveTo(x, y - h * 0.07);
+        ctx.lineTo(x + torsoW * 0.075, y);
+        ctx.lineTo(x, y + h * 0.07);
+        ctx.lineTo(x - torsoW * 0.075, y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(242, 229, 198, 0.24)';
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(1.1, torsoW * 0.022), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (outfit.texture === 'polka') {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+    const cols = 4;
+    const rows = 4;
+    for (let r = 0; r < rows; r++) {
+      const y = topY + h * (0.16 + r * 0.22);
+      const shift = r % 2 === 0 ? 0 : torsoW * 0.12;
+      for (let c = -2; c <= 2; c++) {
+        const x = cx + c * torsoW * 0.24 + shift;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(1.5, torsoW * 0.03), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
   ctx.restore();
 }
@@ -286,8 +339,9 @@ function drawOutfitDetails(
   skinBase: string
 ): void {
   const h = bottomY - topY;
-  const isBack = angle === 'back';
-  const shiftX = angle === 'three_quarter' ? torsoW * 0.12 : angle === 'side' ? torsoW * 0.2 : 0;
+  const turnDir = angle === 'three_quarter_left' ? -1 : angle === 'three_quarter_right' ? 1 : 0;
+  const isBack = false;
+  const shiftX = turnDir * torsoW * 0.08;
 
   ctx.save();
   ctx.strokeStyle = V2_PALETTE.outline;
@@ -418,6 +472,135 @@ function drawOutfitDetails(
     ctx.roundRect(cx - torsoW * 0.24 + shiftX * 0.4, topY - h * 0.03, torsoW * 0.48, h * 0.1, h * 0.03);
     ctx.fill();
     ctx.stroke();
+  } else if (outfit.collar === 'turtleneck') {
+    ctx.fillStyle = outfit.topShade;
+    ctx.lineWidth = lineW * 0.7;
+    ctx.beginPath();
+    ctx.roundRect(cx - torsoW * 0.25 + shiftX * 0.45, topY - h * 0.08, torsoW * 0.5, h * 0.18, h * 0.05);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(48,37,34,0.22)';
+    ctx.lineWidth = Math.max(0.9, lineW * 0.45);
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.1 + shiftX * 0.45, topY - h * 0.06);
+    ctx.lineTo(cx - torsoW * 0.1 + shiftX * 0.45, topY + h * 0.08);
+    ctx.moveTo(cx + torsoW * 0.1 + shiftX * 0.45, topY - h * 0.06);
+    ctx.lineTo(cx + torsoW * 0.1 + shiftX * 0.45, topY + h * 0.08);
+    ctx.stroke();
+  } else if (outfit.collar === 'sweetheart') {
+    ctx.fillStyle = skinBase;
+    ctx.lineWidth = lineW * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.26 + shiftX * 0.55, topY - h * 0.01);
+    ctx.quadraticCurveTo(cx - torsoW * 0.1 + shiftX * 0.6, topY + h * 0.19, cx + shiftX * 0.65, topY + h * 0.12);
+    ctx.quadraticCurveTo(cx + torsoW * 0.1 + shiftX * 0.6, topY + h * 0.19, cx + torsoW * 0.26 + shiftX * 0.55, topY - h * 0.01);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (outfit.collar === 'boat') {
+    ctx.fillStyle = skinBase;
+    ctx.lineWidth = lineW * 0.65;
+    ctx.beginPath();
+    ctx.ellipse(cx + shiftX * 0.55, topY + h * 0.01, torsoW * 0.3, h * 0.09, 0, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (outfit.collar === 'polo') {
+    ctx.fillStyle = outfit.accentColor;
+    ctx.lineWidth = lineW * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.25 + shiftX * 0.55, topY);
+    ctx.lineTo(cx + shiftX * 0.6, topY + h * 0.14);
+    ctx.lineTo(cx + torsoW * 0.25 + shiftX * 0.55, topY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(cx - torsoW * 0.06 + shiftX * 0.6, topY + h * 0.1, torsoW * 0.12, h * 0.2, 2);
+    ctx.fillStyle = outfit.accentColor;
+    ctx.fill();
+    ctx.stroke();
+  } else if (outfit.collar === 'wrap_kebaya') {
+    ctx.fillStyle = outfit.accentColor;
+    ctx.lineWidth = lineW * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.16 + shiftX * 0.55, topY);
+    ctx.lineTo(cx + shiftX * 0.6, topY + h * 0.26);
+    ctx.lineTo(cx + torsoW * 0.16 + shiftX * 0.55, topY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = outfit.topHighlight;
+    ctx.lineWidth = Math.max(1.8, lineW * 0.9);
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.16 + shiftX * 0.55, topY + h * 0.02);
+    ctx.lineTo(cx + shiftX * 0.6, topY + h * 0.34);
+    ctx.lineTo(cx + torsoW * 0.16 + shiftX * 0.55, topY + h * 0.02);
+    ctx.stroke();
+    ctx.strokeStyle = V2_PALETTE.outline;
+  }
+
+  // Scout neckerchief (Pramuka)
+  if (outfit.neckScarf) {
+    ctx.fillStyle = '#B83C36';
+    ctx.strokeStyle = '#F5EFE6';
+    ctx.lineWidth = Math.max(1.5, lineW * 0.72);
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.34 + shiftX * 0.5, topY + h * 0.02);
+    ctx.lineTo(cx + torsoW * 0.34 + shiftX * 0.5, topY + h * 0.02);
+    ctx.lineTo(cx + shiftX * 0.6, topY + h * 0.34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = V2_PALETTE.outline;
+  }
+
+  // Layered knit vest panel for campus casual outfit
+  if (outfit.vestLayered) {
+    ctx.fillStyle = outfit.accentColor;
+    ctx.strokeStyle = V2_PALETTE.outline;
+    ctx.lineWidth = Math.max(1, lineW * 0.55);
+    ctx.beginPath();
+    ctx.moveTo(cx - torsoW * 0.2 + shiftX * 0.55, topY + h * 0.01);
+    ctx.lineTo(cx + torsoW * 0.2 + shiftX * 0.55, topY + h * 0.01);
+    ctx.lineTo(cx + shiftX * 0.6, topY + h * 0.32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Crisp shirt hem poking under vest
+    ctx.fillRect(cx - torsoW * 0.44, bottomY - h * 0.12, torsoW * 0.88, h * 0.11);
+    ctx.strokeRect(cx - torsoW * 0.44, bottomY - h * 0.12, torsoW * 0.88, h * 0.11);
+  }
+
+  // Zip front line for track/jogging jacket
+  if (outfit.zipFront) {
+    ctx.strokeStyle = outfit.accentColor;
+    ctx.lineWidth = Math.max(1.5, lineW * 0.75);
+    ctx.beginPath();
+    ctx.moveTo(cx + shiftX * 0.65, topY + h * 0.08);
+    ctx.lineTo(cx + shiftX * 0.65, bottomY + h * 0.02);
+    ctx.stroke();
+    ctx.fillStyle = '#EAE4D8';
+    ctx.fillRect(cx + shiftX * 0.65 - 2, topY + h * 0.14, 4, 8);
+    ctx.strokeStyle = V2_PALETTE.outline;
+  }
+
+  // Elegant waist ribbon sash / bow for dresses & kebaya
+  if (outfit.sashBow) {
+    const sy = bottomY - h * 0.26;
+    ctx.fillStyle = outfit.accentColor;
+    ctx.strokeStyle = V2_PALETTE.outline;
+    ctx.lineWidth = Math.max(1, lineW * 0.55);
+    ctx.beginPath();
+    ctx.roundRect(cx - torsoW * 0.45, sy, torsoW * 0.9, h * 0.1, 3);
+    ctx.fill();
+    ctx.stroke();
+    // Small bow knot
+    ctx.beginPath();
+    ctx.ellipse(cx - torsoW * 0.09 + shiftX * 0.55, sy + h * 0.05, torsoW * 0.09, h * 0.055, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(cx + torsoW * 0.09 + shiftX * 0.55, sy + h * 0.05, torsoW * 0.09, h * 0.055, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
 
   // Tie
@@ -540,13 +723,13 @@ function drawOutfitDetails(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else if (angle !== 'side') {
+    } else {
       const px = cx - torsoW * 0.26 + shiftX * 0.5;
       const py = topY + h * (outfit.coatLong ? 0.62 : 0.32);
       ctx.beginPath();
       ctx.roundRect(px - torsoW * 0.09, py, torsoW * 0.18, h * 0.15, h * 0.025);
       ctx.stroke();
-      if (outfit.id === 'dokter' || outfit.id === 'kemeja') {
+      if (outfit.id === 'dokter' || outfit.id === 'f_dokter_wanita' || outfit.id === 'kemeja') {
         // Little pocket pen
         ctx.strokeStyle = '#3D7EA6';
         ctx.lineWidth = lineW * 0.7;
@@ -686,8 +869,9 @@ function drawHat(
 ): void {
   const hat = outfit.hat ?? 'none';
   if (hat === 'none') return;
-  const isBack = angle === 'back';
-  const shift = angle === 'three_quarter' ? headRx * 0.14 : angle === 'side' ? headRx * 0.28 : 0;
+  const turnDir = angle === 'three_quarter_left' ? -1 : angle === 'three_quarter_right' ? 1 : 0;
+  const isBack = false;
+  const shift = turnDir * headRx * 0.11;
 
   ctx.save();
   ctx.strokeStyle = V2_PALETTE.outline;
@@ -905,7 +1089,6 @@ function drawFace(
   browThicknessScale: number,
   layer: 'full' | 'base' | 'brows' = 'full'
 ): void {
-  if (angle === 'back') return;
   const drawBase = layer === 'full' || layer === 'base';
   const drawBrows = layer === 'full' || layer === 'brows';
 
@@ -919,10 +1102,12 @@ function drawFace(
       ? 'senang'
       : expression;
 
-  const shiftX =
-    angle === 'three_quarter' ? rx * 0.22 : angle === 'side' ? rx * 0.52 : 0;
-  const faceX = cx + shiftX + lookX * rx * 0.11;
-  const faceY = cy + ry * 0.05 + lookY * ry * 0.07;
+  const turnDir = angle === 'three_quarter_left' ? -1 : angle === 'three_quarter_right' ? 1 : 0;
+  const is3Q = turnDir !== 0;
+  // Subtle gentle 3/4 shift so BOTH eyes stay cleanly visible with natural perspective
+  const shiftX = turnDir * rx * 0.14;
+  const faceX = cx + shiftX + lookX * rx * 0.08;
+  const faceY = cy + ry * 0.04 + lookY * ry * 0.06;
 
   const isFemaleLid = arch.lidStyle === 'curved_female';
   const isChildOpen = arch.lidStyle === 'open_child';
@@ -932,15 +1117,14 @@ function drawFace(
   const isShortLash = arch.eyelashes === 'short_soft';
 
   const eyeSpread =
-    angle === 'side'
-      ? 0
-      : rx * (isFemaleLid ? 0.34 : 0.35) * (arch.eyeSpacing / 0.31) * (angle === 'three_quarter' ? 0.82 : 1);
+    rx * (isFemaleLid ? 0.325 : 0.335) * (arch.eyeSpacing / 0.31) * (is3Q ? 0.89 : 1);
   const eyeY = faceY - ry * 0.01;
 
   // Base eye width scaled cleanly from head rx
   const eyeW = rx * (isFemaleLid ? 0.19 : isChildOpen ? 0.20 : 0.195) * arch.eyeSize * eyeSizeScale;
-  const lidSpan = eyeW * (isFemaleLid ? 1.18 : 1.24);
-  const lidThick = Math.max(2.0, headOutlineW * (isFemaleLid ? 0.88 : isMaleLid ? 0.94 : 0.82));
+  const lidSpan = eyeW * (isFemaleLid ? 1.15 : 1.24);
+  // Female upper eyelid ~15% thinner than previous (0.88 -> 0.75) for cleaner awake look
+  const lidThick = Math.max(1.75, headOutlineW * (isFemaleLid ? 0.75 : isMaleLid ? 0.94 : 0.82));
 
   ctx.save();
   ctx.strokeStyle = V2_PALETTE.eye;
@@ -964,14 +1148,15 @@ function drawFace(
   let mildWide = false;
   let happyArc = false;
   let sleepyArc = false;
-  let squeezedCry = false;
+  let glassyCry = false;
+  let sobbingCry = false;
+  let showTears: 'none' | 'light' | 'heavy' = 'none';
   let pupilScale = 0.44;
   let showBlush = false;
   let eyeGazeShiftX = 0;
 
   switch (exp) {
     case 'netral':
-      // Male Normal: crisp flat lid, neutral compact mouth, hidden dynamic brows
       browAlpha = arch.hasSeparateBrows ? 1.0 : 0.0;
       break;
     case 'senyum_tipis':
@@ -979,7 +1164,7 @@ function drawFace(
       browLift = -ry * 0.035;
       browArch = isFemaleLid ? 0.1 : 0.06;
       lidDrop = -ry * 0.015;
-      eyeDepthScale = 0.96;
+      eyeDepthScale = 0.98;
       break;
     case 'senang':
       happyArc = true;
@@ -1002,14 +1187,15 @@ function drawFace(
       eyeDepthScale = 0.76;
       break;
     case 'sedih':
+      // Clear somber sadness WITHOUT tears (distinct from menangis_ringan & menangis)
       browAlpha = 1.0;
-      browLift = -ry * 0.025;
-      browArch = 0.03;
+      browLift = -ry * 0.03;
+      browArch = 0.025;
       leftBrowTilt = -0.42;
       rightBrowTilt = 0.42;
       lidDrop = ry * 0.035;
-      leftLidTilt = -0.32;
-      rightLidTilt = 0.32;
+      leftLidTilt = -0.28;
+      rightLidTilt = 0.28;
       eyeDepthScale = 0.84;
       break;
     case 'terkejut':
@@ -1099,12 +1285,30 @@ function drawFace(
       eyeDepthScale = 0.6;
       eyeGazeShiftX = rx * 0.04;
       break;
-    case 'menangis':
-      squeezedCry = true;
+    case 'menangis_ringan':
+      // Light crying: glassy teary drooping eyes, raised furrowed inner brows, gentle rolling tears, trembling sad mouth
+      glassyCry = true;
+      showTears = 'light';
       browAlpha = 1.0;
-      browLift = -ry * 0.02;
+      browLift = -ry * 0.05;
+      browArch = 0.015;
       leftBrowTilt = -0.48;
       rightBrowTilt = 0.48;
+      lidDrop = ry * 0.04;
+      leftLidTilt = -0.34;
+      rightLidTilt = 0.34;
+      eyeDepthScale = 0.82;
+      break;
+    case 'menangis':
+      // Heavy sobbing: naturally curved tightly closed eyelids (NO angle-bracket > < eyes!),
+      // strongly raised/furrowed inner brows, continuous natural flowing cheek tears, trembling sobbing mouth
+      sobbingCry = true;
+      showTears = 'heavy';
+      browAlpha = 1.0;
+      browLift = -ry * 0.065;
+      browArch = -0.02;
+      leftBrowTilt = -0.56;
+      rightBrowTilt = 0.56;
       break;
   }
 
@@ -1114,17 +1318,24 @@ function drawFace(
     ? clamp(Math.sin(animTime * 11.5) * 0.58 + Math.sin(animTime * 19.3) * 0.42, 0.05, 1)
     : 0;
 
-  const eyePositions: number[] =
-    angle === 'side' ? [faceX + rx * 0.08] : [faceX - eyeSpread, faceX + eyeSpread];
+  // Natural facial tremble motion when crying
+  const cryTremble =
+    exp === 'menangis'
+      ? Math.sin(animTime * 28) * ry * 0.008
+      : exp === 'menangis_ringan'
+      ? Math.sin(animTime * 18) * ry * 0.004
+      : 0;
 
-  const browBaseY = eyeY - ry * (isFemaleLid ? 0.26 : 0.24) + browLift;
+  const eyePositions: number[] = [faceX - eyeSpread, faceX + eyeSpread];
+
+  const browBaseY = eyeY - ry * (isFemaleLid ? 0.275 : 0.24) + browLift + cryTremble * 0.6;
 
   if (drawBase) {
   // Subtle natural warm cheek tone for senang/malu (no graphic hash lines)
   if (showBlush) {
     ctx.fillStyle = 'rgba(232, 134, 118, 0.28)';
     eyePositions.forEach((ex, idx) => {
-      const sideDir = angle === 'side' ? 1 : idx === 0 ? -1 : 1;
+      const sideDir = idx === 0 ? -1 : 1;
       const bx = ex + sideDir * rx * 0.11;
       const by = eyeY + ry * 0.24;
       ctx.beginPath();
@@ -1135,17 +1346,91 @@ function drawFace(
     ctx.strokeStyle = V2_PALETTE.eye;
   }
 
-  // Draw eyes with integrated upper eyelids (keeping female style 100% preserved!)
+  // Natural tears flowing softly along the cheeks (NEVER floating graphic icons!)
+  if (showTears !== 'none') {
+    const isHeavy = showTears === 'heavy';
+    eyePositions.forEach((ex, idx) => {
+      const sideDir = idx === 0 ? -1 : 1;
+      const perspScale = is3Q ? (sideDir === turnDir ? 1.0 : 0.88) : 1.0;
+      const tx = ex + sideDir * eyeW * 0.14;
+      const startY = eyeY + ry * (isHeavy ? 0.09 : 0.12);
+      const maxLen = ry * (isHeavy ? 0.56 : 0.34);
+      const flowShift = ((animTime * (isHeavy ? 0.9 : 0.45) + idx * 0.37) % 1);
+
+      ctx.save();
+      // Soft translucent tear trail clinging to the cheek contour
+      const trailGrad = ctx.createLinearGradient(tx, startY, tx + sideDir * rx * 0.04, startY + maxLen);
+      trailGrad.addColorStop(0, isHeavy ? 'rgba(176, 224, 248, 0.88)' : 'rgba(186, 228, 250, 0.72)');
+      trailGrad.addColorStop(0.7, isHeavy ? 'rgba(146, 206, 242, 0.68)' : 'rgba(156, 214, 245, 0.45)');
+      trailGrad.addColorStop(1, 'rgba(156, 214, 245, 0.0)');
+
+      ctx.fillStyle = trailGrad;
+      const wTop = eyeW * (isHeavy ? 0.22 : 0.13) * perspScale;
+      const wBot = eyeW * (isHeavy ? 0.30 : 0.17) * perspScale;
+      ctx.beginPath();
+      ctx.moveTo(tx - wTop, startY);
+      ctx.bezierCurveTo(
+        tx - wTop * 1.1,
+        startY + maxLen * 0.45,
+        tx - wBot * 0.9 + sideDir * rx * 0.03,
+        startY + maxLen * 0.82,
+        tx + sideDir * rx * 0.03,
+        startY + maxLen
+      );
+      ctx.bezierCurveTo(
+        tx + wBot * 0.9 + sideDir * rx * 0.03,
+        startY + maxLen * 0.82,
+        tx + wTop * 1.1,
+        startY + maxLen * 0.45,
+        tx + wTop,
+        startY
+      );
+      ctx.closePath();
+      ctx.fill();
+
+      // Delicate rolling sheen highlight along cheek tear stream
+      const dropY = startY + flowShift * maxLen * 0.82;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.beginPath();
+      ctx.ellipse(
+        tx + sideDir * flowShift * rx * 0.025,
+        dropY,
+        Math.max(1.1, wTop * 0.56),
+        Math.max(1.8, ry * (isHeavy ? 0.055 : 0.042)),
+        sideDir * 0.08,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      // Extra tiny secondary tear bead for heavy sobbing
+      if (isHeavy) {
+        const dropY2 = startY + ((flowShift + 0.52) % 1) * maxLen * 0.76;
+        ctx.fillStyle = 'rgba(220, 242, 255, 0.72)';
+        ctx.beginPath();
+        ctx.arc(tx - sideDir * wTop * 0.35, dropY2, Math.max(1.0, wTop * 0.42), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+  }
+
+  // Draw eyes with integrated upper eyelids (refined female openness & slightly shorter lashes)
   const isBlinking = blinkAmt > 0.65;
   eyePositions.forEach((exBase, idx) => {
     const ex = exBase + eyeGazeShiftX;
-    const outerDir = angle === 'side' ? 1 : idx === 0 ? -1 : 1;
+    const outerDir = idx === 0 ? -1 : 1;
+    // Gentle perspective foreshortening on the far eye during 3/4 Left/Right
+    const perspX = is3Q ? (outerDir === turnDir ? 1.0 : 0.89) : 1.0;
+    const localEyeW = eyeW * perspX;
+    const localLidSpan = lidSpan * perspX;
     const lidTilt = idx === 0 ? leftLidTilt : rightLidTilt;
 
     const drawOuterLashes = (tipX: number, tipY: number, closed: boolean) => {
       if (!isSweepingLash && !isShortLash) return;
-      const scale = isSweepingLash ? 1.0 : 0.68;
-      const lw = Math.max(1.3, lidThick * (isSweepingLash ? 0.66 : 0.56));
+      // Slightly shorter delicate feminine lashes (~24% shorter than before)
+      const scale = (isSweepingLash ? 0.76 : 0.56) * perspX;
+      const lw = Math.max(1.2, lidThick * (isSweepingLash ? 0.64 : 0.54));
       if (closed) {
         drawTaperedLash(
           ctx,
@@ -1195,21 +1480,35 @@ function drawFace(
       }
     };
 
-    if (squeezedCry) {
-      // Tightly squeezed `> <` crying eyes
+    if (sobbingCry) {
+      // Natural curved closed crying eyelids with delicate crease lines — NO sharp `> <` angles!
+      const ey = eyeY + ry * 0.03 + cryTremble;
       ctx.strokeStyle = V2_PALETTE.eye;
-      ctx.lineWidth = lidThick * 0.95;
+      ctx.lineWidth = lidThick * 0.96;
       ctx.beginPath();
-      if (idx === 0) {
-        ctx.moveTo(ex - lidSpan * 0.7, eyeY - ry * 0.06);
-        ctx.lineTo(ex + lidSpan * 0.55, eyeY + ry * 0.02);
-        ctx.lineTo(ex - lidSpan * 0.7, eyeY + ry * 0.1);
-      } else {
-        ctx.moveTo(ex + lidSpan * 0.7, eyeY - ry * 0.06);
-        ctx.lineTo(ex - lidSpan * 0.55, eyeY + ry * 0.02);
-        ctx.lineTo(ex + lidSpan * 0.7, eyeY + ry * 0.1);
-      }
+      ctx.moveTo(ex - localLidSpan * 0.88, ey - ry * 0.02);
+      ctx.quadraticCurveTo(ex, ey + ry * 0.11, ex + localLidSpan * 0.88, ey - ry * 0.015);
       ctx.stroke();
+
+      // Subtle pinched inner emotion crease (gentle curved line)
+      ctx.strokeStyle = 'rgba(48, 37, 34, 0.38)';
+      ctx.lineWidth = Math.max(0.9, lidThick * 0.42);
+      ctx.beginPath();
+      ctx.moveTo(ex - outerDir * localLidSpan * 0.56, ey - ry * 0.06);
+      ctx.quadraticCurveTo(ex, ey + ry * 0.015, ex + outerDir * localLidSpan * 0.42, ey - ry * 0.045);
+      ctx.stroke();
+
+      // Tiny glossy tear film along bottom of squeezed lid
+      ctx.strokeStyle = 'rgba(182, 228, 250, 0.85)';
+      ctx.lineWidth = Math.max(1.3, lidThick * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(ex - localLidSpan * 0.52, ey + ry * 0.065);
+      ctx.quadraticCurveTo(ex, ey + ry * 0.125, ex + localLidSpan * 0.52, ey + ry * 0.065);
+      ctx.stroke();
+
+      if (isFemaleLid) {
+        drawOuterLashes(ex + outerDir * localLidSpan * 0.86, ey - ry * 0.015, true);
+      }
       return;
     }
 
@@ -1218,26 +1517,26 @@ function drawFace(
       ctx.lineWidth = lidThick;
       ctx.beginPath();
       if (happyArc) {
-        ctx.moveTo(ex - lidSpan * 0.88, eyeY + ry * 0.04);
-        ctx.quadraticCurveTo(ex, eyeY - ry * 0.12, ex + lidSpan * 0.88, eyeY + ry * 0.04);
+        ctx.moveTo(ex - localLidSpan * 0.88, eyeY + ry * 0.04);
+        ctx.quadraticCurveTo(ex, eyeY - ry * 0.12, ex + localLidSpan * 0.88, eyeY + ry * 0.04);
         ctx.stroke();
-        drawOuterLashes(ex + outerDir * lidSpan * 0.86, eyeY + ry * 0.03, true);
+        drawOuterLashes(ex + outerDir * localLidSpan * 0.86, eyeY + ry * 0.03, true);
       } else if (sleepyArc) {
-        ctx.moveTo(ex - lidSpan * 0.88, eyeY + ry * 0.01);
-        ctx.quadraticCurveTo(ex, eyeY + ry * 0.13, ex + lidSpan * 0.88, eyeY + ry * 0.01);
+        ctx.moveTo(ex - localLidSpan * 0.88, eyeY + ry * 0.01);
+        ctx.quadraticCurveTo(ex, eyeY + ry * 0.13, ex + localLidSpan * 0.88, eyeY + ry * 0.01);
         ctx.stroke();
-        drawOuterLashes(ex + outerDir * lidSpan * 0.86, eyeY + ry * 0.01, true);
+        drawOuterLashes(ex + outerDir * localLidSpan * 0.86, eyeY + ry * 0.01, true);
       } else {
-        ctx.moveTo(ex - lidSpan * 0.95, eyeY + ry * 0.035);
-        ctx.quadraticCurveTo(ex, eyeY + ry * (isFemaleLid ? 0.085 : 0.065), ex + lidSpan * 0.95, eyeY + ry * 0.035);
+        ctx.moveTo(ex - localLidSpan * 0.95, eyeY + ry * 0.035);
+        ctx.quadraticCurveTo(ex, eyeY + ry * (isFemaleLid ? 0.085 : 0.065), ex + localLidSpan * 0.95, eyeY + ry * 0.035);
         ctx.stroke();
-        drawOuterLashes(ex + outerDir * lidSpan * 0.92, eyeY + ry * 0.032, true);
+        drawOuterLashes(ex + outerDir * localLidSpan * 0.92, eyeY + ry * 0.032, true);
       }
       return;
     }
 
     if (wideRing || mildWide) {
-      const wrx = eyeW * (mildWide ? 0.84 : 0.94);
+      const wrx = localEyeW * (mildWide ? 0.84 : 0.94);
       const wry = ry * (mildWide ? 0.145 : 0.175);
       ctx.fillStyle = '#FFFFFF';
       ctx.strokeStyle = V2_PALETTE.eye;
@@ -1258,50 +1557,50 @@ function drawFace(
       );
       ctx.fill();
 
-      // Integrated lifted upper eyelid crest & feminine lashes
       if (isFemaleLid) {
         ctx.strokeStyle = V2_PALETTE.eye;
         ctx.lineWidth = lidThick * 0.92;
         ctx.beginPath();
-        ctx.moveTo(ex - lidSpan * 0.95, eyeY - wry * 0.72);
-        ctx.quadraticCurveTo(ex, eyeY - wry * 1.24, ex + lidSpan * 0.95, eyeY - wry * 0.72);
+        ctx.moveTo(ex - localLidSpan * 0.95, eyeY - wry * 0.72);
+        ctx.quadraticCurveTo(ex, eyeY - wry * 1.24, ex + localLidSpan * 0.95, eyeY - wry * 0.72);
         ctx.stroke();
-        drawOuterLashes(ex + outerDir * lidSpan * 0.92, eyeY - wry * 0.76, false);
+        drawOuterLashes(ex + outerDir * localLidSpan * 0.92, eyeY - wry * 0.76, false);
       }
     } else {
-      const eyeHalfW = eyeW * (isFemaleLid ? 0.62 : isChildOpen ? 0.68 : isNeutralSoft ? 0.62 : 0.64);
+      const eyeHalfW = localEyeW * (isFemaleLid ? 0.64 : isChildOpen ? 0.68 : isNeutralSoft ? 0.62 : 0.64);
+      // Slightly more open female normal eye so it looks bright and alert (not sleepy!)
       const eyeDepth =
         ry *
-        (isFemaleLid ? 0.175 : isChildOpen ? 0.195 : isNeutralSoft ? 0.155 : 0.135) *
+        (isFemaleLid ? 0.205 : isChildOpen ? 0.195 : isNeutralSoft ? 0.155 : 0.135) *
         eyeDepthScale;
 
-      const lidCenterY = eyeY - ry * (isFemaleLid ? 0.055 : isChildOpen ? 0.075 : 0.048) + lidDrop;
-      const dyTilt = Math.sin(lidTilt) * lidSpan * 0.55;
-      const leftTipX = ex - lidSpan;
-      const rightTipX = ex + lidSpan;
-      const leftTipY = lidCenterY + (isFemaleLid ? ry * 0.055 : ry * 0.036) - dyTilt;
-      const rightTipY = lidCenterY + (isFemaleLid ? ry * 0.055 : ry * 0.036) + dyTilt;
-      const peakY = lidCenterY - (isFemaleLid ? ry * 0.052 : isChildOpen ? ry * 0.068 : ry * 0.032);
+      const lidCenterY = eyeY - ry * (isFemaleLid ? 0.068 : isChildOpen ? 0.075 : 0.048) + lidDrop + cryTremble * 0.4;
+      const dyTilt = Math.sin(lidTilt) * localLidSpan * 0.55;
+      const leftTipX = ex - localLidSpan;
+      const rightTipX = ex + localLidSpan;
+      const leftTipY = lidCenterY + (isFemaleLid ? ry * 0.042 : ry * 0.036) - dyTilt;
+      const rightTipY = lidCenterY + (isFemaleLid ? ry * 0.042 : ry * 0.036) + dyTilt;
+      const peakY = lidCenterY - (isFemaleLid ? ry * 0.064 : isChildOpen ? ry * 0.068 : ry * 0.032);
 
       // 1. Clipped solid rounded-bottom dark eye
       ctx.save();
       ctx.beginPath();
       if (isFemaleLid) {
         const innerShift = outerDir * -1;
-        const innerX = ex + innerShift * lidSpan * 0.96;
-        const outerX = ex + outerDir * lidSpan * 0.98;
+        const innerX = ex + innerShift * localLidSpan * 0.96;
+        const outerX = ex + outerDir * localLidSpan * 0.98;
         const innerY = innerShift < 0 ? leftTipY : rightTipY;
         const outerY = outerDir < 0 ? leftTipY : rightTipY;
-        const ctrlX = ex + outerDir * lidSpan * 0.05;
+        const ctrlX = ex + outerDir * localLidSpan * 0.05;
         ctx.moveTo(innerX, innerY + ry * 0.008);
         ctx.quadraticCurveTo(ctrlX, peakY - ry * 0.02, outerX, outerY);
-        ctx.lineTo(outerX + outerDir * eyeW * 0.4, lidCenterY + eyeDepth * 1.6);
-        ctx.lineTo(innerX - outerDir * eyeW * 0.4, lidCenterY + eyeDepth * 1.6);
+        ctx.lineTo(outerX + outerDir * localEyeW * 0.4, lidCenterY + eyeDepth * 1.6);
+        ctx.lineTo(innerX - outerDir * localEyeW * 0.4, lidCenterY + eyeDepth * 1.6);
       } else {
         ctx.moveTo(leftTipX, leftTipY);
         ctx.quadraticCurveTo(ex, peakY, rightTipX, rightTipY);
-        ctx.lineTo(rightTipX + eyeW * 0.4, lidCenterY + eyeDepth * 1.6);
-        ctx.lineTo(leftTipX - eyeW * 0.4, lidCenterY + eyeDepth * 1.6);
+        ctx.lineTo(rightTipX + localEyeW * 0.4, lidCenterY + eyeDepth * 1.6);
+        ctx.lineTo(leftTipX - localEyeW * 0.4, lidCenterY + eyeDepth * 1.6);
       }
       ctx.closePath();
       ctx.clip();
@@ -1329,7 +1628,17 @@ function drawFace(
       ctx.closePath();
       ctx.fill();
 
-      if (isChildOpen && eyeDepth > 3.2) {
+      // Subtle glossy watery highlight for light crying (berkaca-kaca)
+      if (glassyCry) {
+        ctx.fillStyle = 'rgba(218, 242, 255, 0.88)';
+        ctx.beginPath();
+        ctx.ellipse(ex - eyeHalfW * 0.24, lidCenterY + eyeDepth * 0.46, Math.max(1.4, eyeHalfW * 0.28), Math.max(1.2, eyeDepth * 0.2), -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(176, 224, 248, 0.72)';
+        ctx.beginPath();
+        ctx.ellipse(ex, lidCenterY + eyeDepth * 0.96, eyeHalfW * 0.78, Math.max(1.2, eyeDepth * 0.2), 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isChildOpen && eyeDepth > 3.2) {
         ctx.fillStyle = 'rgba(255, 250, 240, 0.78)';
         ctx.beginPath();
         ctx.arc(ex - eyeHalfW * 0.25, lidCenterY + eyeDepth * 0.45, Math.max(1.0, eyeHalfW * 0.22), 0, Math.PI * 2);
@@ -1337,7 +1646,17 @@ function drawFace(
       }
       ctx.restore();
 
-      // 2. Bold fused upper eyelid arc
+      // Lower watery lid sheen when glassyCry is active
+      if (glassyCry) {
+        ctx.strokeStyle = 'rgba(182, 228, 250, 0.88)';
+        ctx.lineWidth = Math.max(1.2, lidThick * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(ex - eyeHalfW * 0.78, lidCenterY + eyeDepth * 1.06);
+        ctx.quadraticCurveTo(ex, lidCenterY + eyeDepth * 1.24, ex + eyeHalfW * 0.78, lidCenterY + eyeDepth * 1.06);
+        ctx.stroke();
+      }
+
+      // 2. Integrated upper eyelid arc (15% thinner on female)
       ctx.strokeStyle = V2_PALETTE.eye;
       ctx.lineWidth = lidThick;
       ctx.beginPath();
@@ -1345,18 +1664,18 @@ function drawFace(
         const innerShift = outerDir * -1;
         const innerY = innerShift < 0 ? leftTipY : rightTipY;
         const outerY = outerDir < 0 ? leftTipY : rightTipY;
-        const ctrlX = ex + outerDir * lidSpan * 0.05;
-        ctx.moveTo(ex + innerShift * lidSpan * 0.96, innerY + ry * 0.008);
-        ctx.quadraticCurveTo(ctrlX, peakY - ry * 0.02, ex + outerDir * lidSpan * 0.98, outerY);
+        const ctrlX = ex + outerDir * localLidSpan * 0.05;
+        ctx.moveTo(ex + innerShift * localLidSpan * 0.96, innerY + ry * 0.008);
+        ctx.quadraticCurveTo(ctrlX, peakY - ry * 0.02, ex + outerDir * localLidSpan * 0.98, outerY);
       } else {
         ctx.moveTo(leftTipX, leftTipY);
         ctx.quadraticCurveTo(ex, peakY, rightTipX, rightTipY);
       }
       ctx.stroke();
 
-      // 3. Tapered sweeping lashes for female archetypes only
+      // 3. Tapered slightly shortened lashes for female archetypes only
       if (isFemaleLid) {
-        const tipX = outerDir < 0 ? leftTipX + lidSpan * 0.04 : rightTipX - lidSpan * 0.04;
+        const tipX = outerDir < 0 ? leftTipX + localLidSpan * 0.04 : rightTipX - localLidSpan * 0.04;
         const tipY = outerDir < 0 ? leftTipY : rightTipY;
         drawOuterLashes(tipX, tipY, false);
       }
@@ -1373,12 +1692,10 @@ function drawFace(
       ctx.arc(ex, eyeY + ry * 0.01, lensR, 0, Math.PI * 2);
       ctx.stroke();
     });
-    if (angle !== 'side') {
-      ctx.beginPath();
-      ctx.moveTo(faceX - eyeSpread + lensR, eyeY + ry * 0.01);
-      ctx.lineTo(faceX + eyeSpread - lensR, eyeY + ry * 0.01);
-      ctx.stroke();
-    }
+    ctx.beginPath();
+    ctx.moveTo(faceX - eyeSpread + lensR, eyeY + ry * 0.01);
+    ctx.lineTo(faceX + eyeSpread - lensR, eyeY + ry * 0.01);
+    ctx.stroke();
   }
 
   } // end if (drawBase) pre-brow block
@@ -1412,8 +1729,8 @@ function drawFace(
 
   // Mouth — synced with emotion AND talking wave (talking NEVER erases emotion!)
   if (drawBase) {
-  const mouthY = faceY + ry * 0.37;
-  const mouthW = rx * 0.21 * arch.mouthWidth * (angle === 'side' ? 0.64 : 1);
+  const mouthY = faceY + ry * 0.37 + cryTremble * 1.1;
+  const mouthW = rx * 0.21 * arch.mouthWidth;
   const isFeminineMouth = arch.mouthStyle === 'feminine';
   const isChildMouth = arch.mouthStyle === 'child_innocent';
 
@@ -1436,8 +1753,8 @@ function drawFace(
       ctx.stroke();
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(faceX - openW * 0.55, mouthY - openH * 0.16, openW * 1.1, openH * 0.26);
-    } else if (exp === 'sedih' || exp === 'menangis' || exp === 'takut') {
-      ctx.ellipse(faceX, mouthY + ry * 0.04, openW * 0.86, openH * 0.85, 0, Math.PI, Math.PI * 2);
+    } else if (exp === 'sedih' || exp === 'menangis_ringan' || exp === 'menangis' || exp === 'takut') {
+      ctx.ellipse(faceX + cryTremble * 0.4, mouthY + ry * 0.04, openW * 0.86, openH * 0.85, 0, Math.PI, Math.PI * 2);
       ctx.quadraticCurveTo(faceX, mouthY + openH * 0.9, faceX - openW * 0.86, mouthY + ry * 0.04);
       ctx.fillStyle = '#3C1E1C';
       ctx.fill();
@@ -1562,15 +1879,39 @@ function drawFace(
         ctx.quadraticCurveTo(faceX + mouthW * 0.22, mouthY + ry * 0.06, faceX + mouthW * 0.72, mouthY - ry * 0.08);
         ctx.stroke();
         break;
-      case 'menangis':
+      case 'menangis_ringan': {
+        // Soft trembling sad lip quiver (distinct from dry sedih and wide sobbing menangis)
+        const wob = Math.sin(animTime * 19) * ry * 0.015;
+        ctx.moveTo(faceX - mouthW * 0.72, mouthY + ry * 0.1 + wob);
+        ctx.bezierCurveTo(
+          faceX - mouthW * 0.26,
+          mouthY - ry * 0.08 - wob,
+          faceX + mouthW * 0.26,
+          mouthY - ry * 0.04 + wob,
+          faceX + mouthW * 0.72,
+          mouthY + ry * 0.1 - wob
+        );
+        ctx.stroke();
+        break;
+      }
+      case 'menangis': {
+        // Deep trembling open sobbing mouth
+        const sobH = ry * (0.14 + Math.abs(Math.sin(animTime * 14)) * 0.075);
+        const sobW = mouthW * (0.76 + Math.sin(animTime * 22) * 0.05);
         ctx.fillStyle = '#3C1E1C';
-        ctx.moveTo(faceX - mouthW * 0.78, mouthY + ry * 0.14);
-        ctx.quadraticCurveTo(faceX, mouthY - ry * 0.12, faceX + mouthW * 0.78, mouthY + ry * 0.14);
-        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.24, faceX - mouthW * 0.78, mouthY + ry * 0.14);
+        ctx.moveTo(faceX - sobW, mouthY + ry * 0.14 + cryTremble);
+        ctx.quadraticCurveTo(faceX, mouthY - ry * 0.1, faceX + sobW, mouthY + ry * 0.14 - cryTremble);
+        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.12 + sobH, faceX - sobW, mouthY + ry * 0.14 + cryTremble);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+        // Subtle lower tongue/inner warmth hint
+        ctx.fillStyle = '#BF6462';
+        ctx.beginPath();
+        ctx.ellipse(faceX, mouthY + ry * 0.12 + sobH * 0.42, sobW * 0.42, sobH * 0.28, 0, 0, Math.PI * 2);
+        ctx.fill();
         break;
+      }
       case 'berbicara':
         // Handled by talkWave above
         break;
@@ -1589,7 +1930,7 @@ function drawFace(
       ctx.stroke();
     }
     eyePositions.forEach((ex, idx) => {
-      const side = angle === 'side' ? 1 : idx === 0 ? -1 : 1;
+      const side = idx === 0 ? -1 : 1;
       ctx.beginPath();
       ctx.moveTo(ex - eyeW * 0.56, eyeY + ry * 0.18);
       ctx.quadraticCurveTo(ex, eyeY + ry * 0.22, ex + eyeW * 0.56, eyeY + ry * 0.18);
@@ -1601,14 +1942,12 @@ function drawFace(
       ctx.lineTo(ex + side * lidSpan * 1.22, eyeY + ry * 0.12);
       ctx.stroke();
     });
-    if (angle !== 'side') {
-      [-1, 1].forEach((side) => {
-        ctx.beginPath();
-        ctx.moveTo(faceX + side * mouthW * 1.05, mouthY - ry * 0.05);
-        ctx.quadraticCurveTo(faceX + side * mouthW * 1.26, mouthY + ry * 0.09, faceX + side * mouthW * 1.05, mouthY + ry * 0.21);
-        ctx.stroke();
-      });
-    }
+    [-1, 1].forEach((side) => {
+      ctx.beginPath();
+      ctx.moveTo(faceX + side * mouthW * 1.05, mouthY - ry * 0.05);
+      ctx.quadraticCurveTo(faceX + side * mouthW * 1.26, mouthY + ry * 0.09, faceX + side * mouthW * 1.05, mouthY + ry * 0.21);
+      ctx.stroke();
+    });
   }
 
   } // end if (drawBase) mouth/wrinkles block
@@ -1674,7 +2013,10 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   const headW = headH * arch.headWidthRatio;
   const headRx = headW / 2;
   const headRy = headH / 2;
-  const angleWidthFactor = params.angle === 'side' ? 0.62 : params.angle === 'three_quarter' ? 0.88 : 1.0;
+  const turnDir =
+    params.angle === 'three_quarter_left' ? -1 : params.angle === 'three_quarter_right' ? 1 : 0;
+  const is3Q = turnDir !== 0;
+  const angleWidthFactor = is3Q ? 0.94 : 1.0;
   const torsoW = headW * arch.torsoWidthRatio * (params.torsoWidthVariance ?? 1) * angleWidthFactor;
   const limbW = clamp(headW * arch.limbWidthRatio * 1.45, 2.8, Math.max(4, totalH * 0.025));
   const handR = clamp(headW * (arch.handDiameterRatio / 2) * 1.15, 3.2, headW * 0.09);
@@ -1695,7 +2037,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
 
   // Compute kinematics for all poses including arm/wrist test poses
   let hipDrop = 0;
-  let bodyLean = arch.postureLean * (params.angle === 'side' ? 1 : 0.35);
+  let bodyLean = arch.postureLean * 0.38;
   let leftLegSwing = 0;
   let rightLegSwing = 0;
   let leftKneeBend = 0;
@@ -1758,28 +2100,34 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.restore();
   }
 
-  // Lean transform around hips
+  // Lean transform around hips (+ gentle sob shake when crying heavily)
+  const bodySobShake =
+    params.expression === 'menangis'
+      ? Math.sin(animTime * 16) * headRx * 0.028
+      : params.expression === 'menangis_ringan'
+      ? Math.sin(animTime * 12) * headRx * 0.012
+      : 0;
   ctx.save();
-  ctx.translate(0, hipY);
-  ctx.rotate(bodyLean * (params.angle === 'side' ? 1 : 0.45));
+  ctx.translate(bodySobShake, hipY);
+  ctx.rotate(bodyLean * 0.48 + (is3Q ? turnDir * 0.018 : 0));
   ctx.translate(0, -hipY);
 
-  const legSpacing = params.angle === 'side' ? torsoW * 0.12 : torsoW * 0.25;
-  const isBack = params.angle === 'back';
-  const dir = params.angle === 'back' ? 0 : 1;
+  const legSpacing = torsoW * 0.25;
+  const isBack = false;
+  const dir = turnDir !== 0 ? turnDir : 1;
 
   // Compute leg endpoints (hip -> knee -> ankle)
   const makeLeg = (side: -1 | 1, swing: number, kneeBend: number) => {
     const hipX = side * legSpacing;
     if (sitAmount > 0.01) {
-      const standKneeX = hipX + (params.angle === 'side' ? 0 : side * torsoW * 0.02);
+      const standKneeX = hipX + side * torsoW * 0.02;
       const standKneeY = hipY + legH * 0.52;
-      const standFootX = hipX + (params.angle === 'side' ? 0 : side * torsoW * 0.03);
+      const standFootX = hipX + side * torsoW * 0.03;
       const standFootY = groundY;
 
-      const sitKneeX = hipX + (params.angle === 'side' ? legH * 0.44 : side * torsoW * 0.14);
+      const sitKneeX = hipX + (is3Q ? turnDir * legH * 0.14 : side * torsoW * 0.14);
       const sitKneeY = hipY + legH * 0.08;
-      const sitFootX = sitKneeX + (params.angle === 'side' ? legH * 0.05 : side * torsoW * 0.02);
+      const sitFootX = sitKneeX + side * torsoW * 0.02;
       const sitFootY = groundY;
 
       return {
@@ -1794,7 +2142,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
 
     const thigh = legH * 0.5;
     const shin = legH * 0.5;
-    const sFactor = params.angle === 'side' ? 1 : params.angle === 'three_quarter' ? 0.78 : 0.35;
+    const sFactor = is3Q ? 0.72 : 0.35;
     const kneeX = hipX + Math.sin(swing) * thigh * sFactor;
     const kneeY = hipY + Math.cos(swing) * thigh;
     const footX = kneeX + Math.sin(swing - kneeBend) * shin * sFactor;
@@ -1878,7 +2226,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     if (sitAmount > 0.01) {
       const restEx = sx + side * torsoW * 0.22;
       const restEy = shoulderY + armLen * 0.48;
-      const restHx = params.angle === 'side' ? sx + torsoW * 0.44 : sx + side * torsoW * 0.18;
+      const restHx = sx + side * torsoW * 0.18;
       const restHy = hipY + torsoH * 0.08;
       const standEx = sx + side * torsoW * 0.26;
       const standEy = shoulderY + armLen * 0.5;
@@ -1894,11 +2242,11 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
       };
     }
 
-    const sFactor = params.angle === 'side' ? 1 : params.angle === 'three_quarter' ? 0.72 : 0.3;
-    const spread = params.angle === 'side' ? 0.08 : side * (0.28 + arch.shoulderSlope * 0.3);
-    const ex = sx + Math.sin(swing + spread) * armLen * 0.48 * sFactor + (params.angle === 'side' ? 0 : side * torsoW * 0.16);
+    const sFactor = is3Q ? 0.65 : 0.3;
+    const spread = side * (0.28 + arch.shoulderSlope * 0.3);
+    const ex = sx + Math.sin(swing + spread) * armLen * 0.48 * sFactor + side * torsoW * 0.16;
     const ey = shoulderY + Math.cos(swing * 0.7) * armLen * 0.48;
-    const hx = ex + Math.sin(swing + 0.28) * armLen * 0.48 * sFactor + (params.angle === 'side' ? armLen * 0.05 : side * torsoW * 0.05);
+    const hx = ex + Math.sin(swing + 0.28) * armLen * 0.48 * sFactor + side * torsoW * 0.05;
     const hy = ey + Math.cos(swing + 0.25) * armLen * 0.46;
     return { sx, sy: shoulderY, ex, ey, hx, hy };
   };
@@ -1907,8 +2255,8 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   const armR = makeArm(1, rightArmSwing);
 
   const legOrder = [legL, legR];
-  const backArm = params.angle === 'side' || params.angle === 'three_quarter' ? armL : null;
-  const frontArms = params.angle === 'side' || params.angle === 'three_quarter' ? [armR] : [armL, armR];
+  const backArm = turnDir > 0 ? armL : turnDir < 0 ? armR : null;
+  const frontArms = turnDir > 0 ? [armR] : turnDir < 0 ? [armL] : [armL, armR];
 
   // Draw optional walking cane behind front arm for senior outfit
   const drawCane = () => {
@@ -2192,7 +2540,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
 
   // 5. Torso with soft shading, fabric texture, garment details, and warm highlight
   ctx.save();
-  drawTorsoPath(ctx, 0, torsoTopY, hipY, torsoW, torsoW * 1.04, outfit.coatLong);
+  drawTorsoPath(ctx, 0, torsoTopY, hipY, torsoW, torsoW * 1.04, outfit.coatLong, outfit.dressFlare);
   ctx.fillStyle = outfit.topColor;
   ctx.fill();
 
@@ -2220,7 +2568,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   drawOutfitDetails(ctx, outfit, params.angle, 0, torsoTopY, hipY, torsoW, outlineW, skin.base);
   ctx.restore();
 
-  drawTorsoPath(ctx, 0, torsoTopY, hipY, torsoW, torsoW * 1.04, outfit.coatLong);
+  drawTorsoPath(ctx, 0, torsoTopY, hipY, torsoW, torsoW * 1.04, outfit.coatLong, outfit.dressFlare);
   ctx.strokeStyle = V2_PALETTE.outline;
   ctx.lineWidth = outlineW;
   ctx.stroke();
@@ -2294,18 +2642,6 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   ctx.strokeStyle = V2_PALETTE.outline;
   ctx.lineWidth = headOutlineW;
   ctx.stroke();
-
-  // Small ear on side/3-quarter angles
-  if (params.angle === 'side' || params.angle === 'three_quarter') {
-    const earX = params.angle === 'side' ? -headRx * 0.14 : -headRx * 0.88;
-    ctx.fillStyle = skin.base;
-    ctx.strokeStyle = V2_PALETTE.outline;
-    ctx.lineWidth = outlineW * 0.85;
-    ctx.beginPath();
-    ctx.ellipse(earX, headCenterY + headRy * 0.08, headRx * 0.12, headRy * 0.16, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
 
   // Tudung outer wrap sits behind face features while completely hiding hair
   if (activeHeadwear === 'tudung') {

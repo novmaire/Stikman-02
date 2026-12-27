@@ -25,10 +25,9 @@ import {
 } from './types';
 
 const ANGLES: { id: CharacterAngle; label: string }[] = [
-  { id: 'front', label: 'Depan' },
-  { id: 'three_quarter', label: '3/4' },
-  { id: 'side', label: 'Samping' },
-  { id: 'back', label: 'Belakang' },
+  { id: 'three_quarter_left', label: '3/4 Left' },
+  { id: 'front', label: 'Front' },
+  { id: 'three_quarter_right', label: '3/4 Right' },
 ];
 
 const SLEEVE_COMPARE_IDS: OutfitId[] = [
@@ -64,6 +63,14 @@ export const PakaianPreview: React.FC = () => {
   const arch = getArchetype(characterId);
   const archGender = getArchetypeGender(characterId);
   const outfit = getOutfit(outfitId);
+
+  const genderCounts = useMemo(() => {
+    const counts = { all: OUTFIT_COLLECTION.length, male: 0, female: 0, unisex: 0 };
+    for (const o of OUTFIT_COLLECTION) {
+      counts[o.genderCategory] += 1;
+    }
+    return counts;
+  }, []);
 
   const visibleOutfits = useMemo(() => {
     return OUTFIT_COLLECTION.filter((o) => {
@@ -359,7 +366,7 @@ export const PakaianPreview: React.FC = () => {
                       : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
                   }`}
                 >
-                  {gf.label}
+                  {gf.label} ({genderCounts[gf.id]})
                 </button>
               ))}
             </div>
@@ -540,14 +547,14 @@ export const PakaianPreview: React.FC = () => {
           {/* Angle & Pose */}
           <div className="grid grid-cols-2 gap-3 border-t border-white/10 pt-3.5">
             <div>
-              <span className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">Sudut</span>
-              <div className="grid grid-cols-2 gap-1">
+              <span className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">Orientasi</span>
+              <div className="grid grid-cols-3 gap-1">
                 {ANGLES.map((a) => (
                   <button
                     key={a.id}
                     type="button"
                     onClick={() => setAngle(a.id)}
-                    className={`min-h-[34px] rounded-md text-[11px] font-medium ${
+                    className={`min-h-[34px] rounded-md px-1 text-[10px] font-medium whitespace-nowrap ${
                       angle === a.id
                         ? 'bg-[#F6C453] text-[#090A0F]'
                         : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'

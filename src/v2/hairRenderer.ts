@@ -26,7 +26,7 @@ export interface HairBounds {
  * so gallery tiles & portrait framing NEVER clip hair tips, tails, braids, buns, or faces.
  */
 export function getHairBounds(hairId: HairStyleId, angle: CharacterAngle = 'front'): HairBounds {
-  const isSide = angle === 'side';
+  const turnDir = angle === 'three_quarter_left' ? -1 : angle === 'three_quarter_right' ? 1 : 0;
   switch (hairId) {
     case 'botak':
       return { top: 1.08, bottom: 1.08, left: 1.08, right: 1.08 };
@@ -73,15 +73,15 @@ export function getHairBounds(hairId: HairStyleId, angle: CharacterAngle = 'fron
       return {
         top: 1.38,
         bottom: 1.46,
-        left: isSide ? 1.88 : 1.18,
-        right: isSide ? 1.12 : 1.58,
+        left: turnDir > 0 ? 1.62 : 1.18,
+        right: turnDir < 0 ? 1.62 : 1.58,
       };
     case 'f_kuncir_kuda_rendah':
       return {
         top: 1.24,
         bottom: 1.98,
-        left: isSide ? 1.56 : 1.18,
-        right: 1.18,
+        left: turnDir > 0 ? 1.42 : 1.18,
+        right: turnDir < 0 ? 1.42 : 1.18,
       };
     case 'f_kuncir_dua':
       return { top: 1.26, bottom: 1.42, left: 1.76, right: 1.76 };
@@ -89,8 +89,8 @@ export function getHairBounds(hairId: HairStyleId, angle: CharacterAngle = 'fron
       return {
         top: 1.24,
         bottom: 2.14,
-        left: isSide ? 1.44 : 1.16,
-        right: isSide ? 1.12 : 1.36,
+        left: turnDir > 0 ? 1.38 : 1.16,
+        right: turnDir < 0 ? 1.38 : 1.36,
       };
     case 'f_kepang_dua':
       return { top: 1.24, bottom: 1.86, left: 1.36, right: 1.36 };
@@ -100,8 +100,8 @@ export function getHairBounds(hairId: HairStyleId, angle: CharacterAngle = 'fron
       return {
         top: 1.24,
         bottom: 1.18,
-        left: isSide ? 1.38 : 1.14,
-        right: 1.14,
+        left: turnDir > 0 ? 1.32 : 1.14,
+        right: turnDir < 0 ? 1.32 : 1.14,
       };
     case 'f_keriting':
       return { top: 1.56, bottom: 1.78, left: 1.62, right: 1.62 };
@@ -288,10 +288,11 @@ export function drawHairBack(args: HairRenderArgs): void {
   const w = lineW * 0.9;
   const s = sway * rx * 0.14;
   const b = bob * ry * 0.06;
-  const isSide = angle === 'side';
-  const is3Q = angle === 'three_quarter';
-  const isBack = angle === 'back';
-  const shift = isSide ? -rx * 0.22 : is3Q ? -rx * 0.1 : 0;
+  const turnDir = angle === 'three_quarter_left' ? -1 : angle === 'three_quarter_right' ? 1 : 0;
+  const isSide = false;
+  const is3Q = turnDir !== 0;
+  const isBack = false;
+  const shift = -turnDir * rx * 0.08;
 
   ctx.save();
 
@@ -500,22 +501,23 @@ export function drawHairBack(args: HairRenderArgs): void {
         ctx.fill();
         ctx.stroke();
       } else {
-        const tx = cx + (isSide ? -rx * 0.96 : is3Q ? -rx * 0.78 : rx * 0.66);
+        const tailDir = turnDir > 0 ? -1 : 1;
+        const tx = cx + (is3Q ? -turnDir * rx * 0.7 : rx * 0.66);
         const ty = cy - ry * 0.68;
         ctx.beginPath();
         ctx.moveTo(tx, ty);
         ctx.bezierCurveTo(
-          tx + (isSide ? -rx * 0.6 : rx * 0.56) + s * 0.4,
+          tx + tailDir * rx * 0.56 + s * 0.4,
           ty - ry * 0.18,
-          tx + (isSide ? -rx * 0.74 : rx * 0.74) + s,
+          tx + tailDir * rx * 0.74 + s,
           ty + ry * 0.85 + b,
-          tx + (isSide ? -rx * 0.44 : rx * 0.4) + s * 1.1,
+          tx + tailDir * rx * 0.4 + s * 1.1,
           ty + ry * 1.56 + b
         );
         ctx.quadraticCurveTo(
-          tx + (isSide ? -rx * 0.14 : rx * 0.1) + s * 0.75,
+          tx + tailDir * rx * 0.1 + s * 0.75,
           ty + ry * 1.05 + b,
-          tx - (isSide ? -rx * 0.1 : rx * 0.05),
+          tx - tailDir * rx * 0.05,
           ty + ry * 0.14
         );
         ctx.closePath();
@@ -524,7 +526,7 @@ export function drawHairBack(args: HairRenderArgs): void {
         ctx.strokeStyle = palette.outline;
         ctx.lineWidth = w * 0.7;
         ctx.beginPath();
-        ctx.ellipse(tx, ty + ry * 0.04, rx * 0.15, ry * 0.1, isSide ? -0.3 : 0.3, 0, Math.PI * 2);
+        ctx.ellipse(tx, ty + ry * 0.04, rx * 0.15, ry * 0.1, tailDir * 0.3, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
@@ -532,7 +534,7 @@ export function drawHairBack(args: HairRenderArgs): void {
     }
 
     case 'f_kuncir_kuda_rendah': {
-      const tx = cx + (isSide ? -rx * 0.86 : is3Q ? -rx * 0.56 : 0);
+      const tx = cx + (is3Q ? -turnDir * rx * 0.54 : 0);
       const ty = cy + ry * 0.62;
       ctx.beginPath();
       ctx.moveTo(tx - rx * 0.24, ty);
@@ -584,7 +586,7 @@ export function drawHairBack(args: HairRenderArgs): void {
     }
 
     case 'f_kepang_satu': {
-      const sx = cx + (isBack ? 0 : isSide ? -rx * 0.76 : is3Q ? -rx * 0.46 : rx * 0.74);
+      const sx = cx + (is3Q ? -turnDir * rx * 0.44 : rx * 0.74);
       const sy = cy + ry * 0.44;
       drawBraidStrand(ctx, sx, sy, sx + s * 0.95, sy + ry * 1.44 + b, rx * 0.2, palette, w, 6);
       break;
@@ -626,7 +628,7 @@ export function drawHairBack(args: HairRenderArgs): void {
     }
 
     case 'f_sanggul_rendah': {
-      const bx = cx + (isSide ? -rx * 0.84 : is3Q ? -rx * 0.52 : 0);
+      const bx = cx + (is3Q ? -turnDir * rx * 0.48 : 0);
       const by = cy + ry * 0.6;
       ctx.beginPath();
       ctx.ellipse(bx, by, rx * 0.4, ry * 0.32, 0, 0, Math.PI * 2);
@@ -675,10 +677,12 @@ export function drawHairFront(args: HairRenderArgs): void {
   if (coverage === 'full') return;
 
   const palette = deriveHairPalette(color);
-  const isBack = angle === 'back';
-  const isSide = angle === 'side';
-  const is3Q = angle === 'three_quarter';
-  const shift = isSide ? rx * 0.22 : is3Q ? rx * 0.1 : 0;
+  const turnDir = angle === 'three_quarter_left' ? -1 : angle === 'three_quarter_right' ? 1 : 0;
+  const isBack = false;
+  const isSide = false;
+  const is3Q = turnDir !== 0;
+  const shift = turnDir * rx * 0.08;
+  void is3Q;
   const w = lineW * 0.92;
   const s = sway * rx * 0.04;
 
@@ -1426,8 +1430,9 @@ export function drawHeadwear(
   lineW: number
 ): void {
   if (headwear === 'none') return;
-  const isBack = angle === 'back';
-  const shift = angle === 'three_quarter' ? headRx * 0.14 : angle === 'side' ? headRx * 0.28 : 0;
+  const turnDir = angle === 'three_quarter_left' ? -1 : angle === 'three_quarter_right' ? 1 : 0;
+  const isBack = false;
+  const shift = turnDir * headRx * 0.11;
 
   ctx.save();
   ctx.strokeStyle = V2_PALETTE.outline;

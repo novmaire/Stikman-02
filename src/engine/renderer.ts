@@ -334,8 +334,32 @@ function drawCharacterFace(ctx: CanvasRenderingContext2D, cfg: FaceConfig): void
     ctx.fill();
     ctx.restore();
   } else if (expression === 'teary') {
-    drawOpenEye(eyeX1, eyeY + 1, 6.0, 6.6, 0.24);
-    drawOpenEye(eyeX2, eyeY + 1, 6.0, 6.6, 0.24);
+    drawOpenEye(eyeX1, eyeY + 1, 6.2, 6.6, 0.28);
+    drawOpenEye(eyeX2, eyeY + 1, 6.2, 6.6, 0.28);
+    // Natural glassy lower tear sheen and gentle cheek tear stream
+    ctx.save();
+    const tearDrift = (time * 18 + seedOffset * 7) % 14;
+    ctx.fillStyle = 'rgba(135, 206, 245, 0.72)';
+    [eyeX1, eyeX2].forEach((ex, i) => {
+      const side = i === 0 ? -1 : 1;
+      // Watery lower meniscus
+      ctx.beginPath();
+      ctx.ellipse(ex, eyeY + 5.2, 4.8, 1.5, 0, 0, Math.PI);
+      ctx.fill();
+      // Subtle flowing tear track down cheek
+      const trailY = eyeY + 6 + tearDrift * 0.65;
+      ctx.strokeStyle = 'rgba(135, 206, 245, 0.68)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(ex + side * 2.2, eyeY + 5.5);
+      ctx.quadraticCurveTo(ex + side * 3.0, trailY - 3, ex + side * 2.6, trailY + 3.5);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(198, 236, 255, 0.88)';
+      ctx.beginPath();
+      ctx.ellipse(ex + side * 2.6, trailY + 4, 1.8, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
   } else if (
     expression === 'drowsy' ||
     expression === 'exhausted' ||
@@ -366,7 +390,15 @@ function drawCharacterFace(ctx: CanvasRenderingContext2D, cfg: FaceConfig): void
     ctx.moveTo(eyeX2 - 6, eyeY - 9.5);
     ctx.lineTo(eyeX2 + 6.5, eyeY - 14);
     ctx.stroke();
-  } else if (expression === 'teary' || expression === 'exhausted') {
+  } else if (expression === 'teary') {
+    // Raised furrowed inner brows for natural crying sorrow
+    ctx.beginPath();
+    ctx.moveTo(eyeX1 - 7.5, eyeY - 9.0);
+    ctx.quadraticCurveTo(eyeX1 - 1.5, eyeY - 12.0, eyeX1 + 5.5, eyeY - 15.8);
+    ctx.moveTo(eyeX2 - 5.5, eyeY - 15.8);
+    ctx.quadraticCurveTo(eyeX2 + 1.5, eyeY - 12.0, eyeX2 + 7.5, eyeY - 9.0);
+    ctx.stroke();
+  } else if (expression === 'exhausted') {
     ctx.beginPath();
     ctx.moveTo(eyeX1 - 6.5, eyeY - 9.5);
     ctx.lineTo(eyeX1 + 5.5, eyeY - 13.5);
@@ -422,7 +454,14 @@ function drawCharacterFace(ctx: CanvasRenderingContext2D, cfg: FaceConfig): void
     ctx.quadraticCurveTo(mouthCX - 3, mouthCY - 3, mouthCX + 2, mouthCY + 2);
     ctx.quadraticCurveTo(mouthCX + 7, mouthCY + 5, mouthCX + 10, mouthCY);
     ctx.stroke();
-  } else if (expression === 'annoyed' || expression === 'exhausted' || expression === 'teary') {
+  } else if (expression === 'teary') {
+    const tremor = Math.sin(time * 24 + seedOffset) * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(mouthCX - 8.5, mouthCY + 4.8 + tremor * 0.4);
+    ctx.quadraticCurveTo(mouthCX - 2.5, mouthCY - 0.8 - tremor, mouthCX + 2.5, mouthCY + 1.2 + tremor * 0.6);
+    ctx.quadraticCurveTo(mouthCX + 6.0, mouthCY + 0.5 - tremor * 0.5, mouthCX + 8.5, mouthCY + 4.8 + tremor * 0.4);
+    ctx.stroke();
+  } else if (expression === 'annoyed' || expression === 'exhausted') {
     ctx.beginPath();
     ctx.moveTo(mouthCX - 8, mouthCY + 4);
     ctx.quadraticCurveTo(mouthCX, mouthCY - 1.5, mouthCX + 8, mouthCY + 4);
