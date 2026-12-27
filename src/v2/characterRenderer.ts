@@ -6,6 +6,13 @@ import {
   getHeadwearCoverage,
 } from './hairRenderer';
 import {
+  AnimClipId,
+  ArmPoseOverride,
+  CharacterHeldProp,
+  ExpressionEffects,
+  MouthShapeId,
+} from './tahap2Types';
+import {
   CharacterAngle,
   CharacterArchetype,
   CharacterExpression,
@@ -78,6 +85,22 @@ export interface CharacterRenderParams {
   isTalking?: boolean;
   /** Force eyes closed for blink testing */
   forceBlink?: boolean;
+  /** Tahap 02: optional 24 reusable body animation clip (overrides pose when set) */
+  animClipId?: AnimClipId;
+  /** Tahap 02: normalized progress 0..1 within clip duration */
+  animProgress?: number;
+  /** Tahap 02: explicit mouth shape override */
+  mouthShape?: MouthShapeId;
+  /** Tahap 02: expression intensity 0..1 (default 1) */
+  expressionIntensity?: number;
+  /** Tahap 02: optional facial FX toggles (ALL OFF by default; never ?/!) */
+  fx?: Partial<ExpressionEffects>;
+  /** Tahap 02: interactive prop anchored directly to character hand(s) */
+  heldProp?: CharacterHeldProp;
+  /** Tahap 02.1: explicit contact arm pose override (wins over walk/idle swing) */
+  armPoseOverride?: ArmPoseOverride;
+  /** Tahap 02.1: explicit 0..1 sit amount override for smooth bed/chair transitions */
+  sitOverride?: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -1087,10 +1110,14 @@ function drawFace(
   animTime: number,
   eyeSizeScale: number,
   browThicknessScale: number,
-  layer: 'full' | 'base' | 'brows' = 'full'
+  layer: 'full' | 'base' | 'brows' = 'full',
+  expressionIntensity = 1,
+  mouthShape?: MouthShapeId,
+  fx?: Partial<ExpressionEffects>
 ): void {
   const drawBase = layer === 'full' || layer === 'base';
   const drawBrows = layer === 'full' || layer === 'brows';
+  const effIntensity = clamp(expressionIntensity, 0, 1);
 
   // Normalize legacy aliases cleanly
   const exp: CharacterExpression =
@@ -1312,6 +1339,36 @@ function drawFace(
       break;
   }
 
+  // Blend expression deltas smoothly by expressionIntensity (0..1)
+  if (effIntensity < 0.999) {
+    const baseTilt = arch.browTilt;
+    const baseArch = isFemaleLid ? 0.095 : 0.04;
+    leftLidTilt = lerp(baseTilt, leftLidTilt, effIntensity);
+    rightLidTilt = lerp(-baseTilt, rightLidTilt, effIntensity);
+    lidDrop *= effIntensity;
+    eyeDepthScale = lerp(1.0, eyeDepthScale, effIntensity);
+    browLift *= effIntensity;
+    leftBrowTilt *= effIntensity;
+    rightBrowTilt *= effIntensity;
+    browArch = lerp(baseArch, browArch, effIntensity);
+    leftBrowExtraLift *= effIntensity;
+    rightBrowExtraLift *= effIntensity;
+    if (effIntensity < 0.45) {
+      wideRing = false;
+      mildWide = false;
+      happyArc = false;
+      sobbingCry = false;
+    }
+  }
+
+  // Optional FX overrides (ALL OFF unless explicitly enabled in Tahap 02 controls!)
+  if (fx?.blush) showBlush = true;
+  if (fx?.tears && showTears === 'none') showTears = 'light';
+  const showSweat = Boolean(fx?.sweat);
+  const showTremor = Boolean(fx?.tremor);
+  const showEyesX = Boolean(fx?.eyesX);
+  const showDizzy = Boolean(fx?.dizzy);
+
   // Subtle organic talk animation preserves active emotion!
   const effectiveTalking = isTalking || exp === 'berbicara';
   const talkWave = effectiveTalking
@@ -1480,7 +1537,19 @@ function drawFace(
       }
     };
 
-    if (sobbingCry) {
+    if (showEyesX) {
+      // Optional stylized X eyes (OFF by default)
+      const xr = localEyeW * 0.62;
+      const yr = ry * 0.095;
+      ctx.strokeStyle = V2_PALETTE.eye;
+      ctx.lineWidth = Math.max(2, lidThick * 0.95);
+      ctx.beginPath();
+      ctx.moveTo(ex - xr, eyeY - yr);
+      ctx.lineTo(ex + xr, eyeY + yr);
+      ctx.moveTo(ex + xr, eyeY - yr);
+      ctx.lineTo(ex - xr, eyeY + yr);
+      ctx.stroke();
+    } else if (sobbingCry) {
       // Natural curved closed crying eyelids with delicate crease lines — NO sharp `> <` angles!
       const ey = eyeY + ry * 0.03 + cryTremble;
       ctx.strokeStyle = V2_PALETTE.eye;
@@ -1698,6 +1767,74 @@ function drawFace(
     ctx.stroke();
   }
 
+  // Optional FX (OFF by default, carefully placed away from eyes/hair center, zero ?/!)
+  if (showSweat) {
+    const swSide = turnDir < 0 ? -1 : 1;
+    const swX = faceX + swSide * rx * 0.62;
+    const swShift = ((animTime * 0.42) % 1) * ry * 0.08;
+    const swY = eyeY - ry * 0.24 + swShift;
+    const swR = Math.max(2.6, rx * 0.085);
+    ctx.save();
+    ctx.fillStyle = '#B8E5FA';
+    ctx.strokeStyle = '#3B6D88';
+    ctx.lineWidth = Math.max(0.9, lineW * 0.45);
+    ctx.beginPath();
+    ctx.moveTo(swX, swY - swR * 1.45);
+    ctx.quadraticCurveTo(swX + swR * 1.15, swY + swR * 0.3, swX, swY + swR * 1.05);
+    ctx.quadraticCurveTo(swX - swR * 1.15, swY + swR * 0.3, swX, swY - swR * 1.45);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.beginPath();
+    ctx.arc(swX - swR * 0.24, swY + swR * 0.15, swR * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (showTremor) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(48, 37, 34, 0.45)';
+    ctx.lineWidth = Math.max(1.0, lineW * 0.5);
+    const vib = Math.sin(animTime * 36) * rx * 0.02;
+    [-1, 1].forEach((side) => {
+      const tx = cx + side * rx * 1.08 + vib;
+      ctx.beginPath();
+      ctx.moveTo(tx, cy - ry * 0.34);
+      ctx.quadraticCurveTo(tx + side * rx * 0.09, cy, tx, cy + ry * 0.34);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(tx + side * rx * 0.1, cy - ry * 0.22);
+      ctx.quadraticCurveTo(tx + side * rx * 0.18, cy, tx + side * rx * 0.1, cy + ry * 0.22);
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  if (showDizzy) {
+    ctx.save();
+    const spin = animTime * 2.8;
+    const orbitY = cy - ry * 1.08;
+    ctx.strokeStyle = 'rgba(218, 178, 86, 0.88)';
+    ctx.lineWidth = Math.max(1.4, lineW * 0.65);
+    ctx.beginPath();
+    ctx.ellipse(cx, orbitY, rx * 0.52, ry * 0.13, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const a = spin + (i * Math.PI * 2) / 3;
+      const sx = cx + Math.cos(a) * rx * 0.52;
+      const sy = orbitY + Math.sin(a) * ry * 0.13;
+      ctx.fillStyle = '#F6C453';
+      ctx.strokeStyle = '#302522';
+      ctx.lineWidth = Math.max(0.8, lineW * 0.38);
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(2.2, rx * 0.065), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   } // end if (drawBase) pre-brow block
 
   // DYNAMIC EYEBROWS:
@@ -1770,6 +1907,53 @@ function drawFace(
         ctx.ellipse(faceX, mouthY + ry * 0.02 + openH * 0.42, openW * 0.54, openH * 0.38, 0, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+  } else if (mouthShape) {
+    // Explicit Tahap 02 mouth shape override (diam, terbuka, sempit, bulat, gigi, senyum)
+    ctx.beginPath();
+    switch (mouthShape) {
+      case 'diam':
+        ctx.moveTo(faceX - mouthW * 0.56, mouthY + ry * 0.015);
+        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.025, faceX + mouthW * 0.56, mouthY + ry * 0.015);
+        ctx.stroke();
+        break;
+      case 'terbuka':
+        ctx.fillStyle = '#3C1E1C';
+        ctx.ellipse(faceX, mouthY + ry * 0.05, mouthW * 0.62, ry * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#CF6B67';
+        ctx.beginPath();
+        ctx.ellipse(faceX, mouthY + ry * 0.11, mouthW * 0.36, ry * 0.055, 0, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case 'sempit':
+        ctx.fillStyle = '#3C1E1C';
+        ctx.ellipse(faceX, mouthY + ry * 0.02, mouthW * 0.52, ry * 0.048, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        break;
+      case 'bulat':
+        ctx.fillStyle = '#3C1E1C';
+        ctx.ellipse(faceX, mouthY + ry * 0.04, mouthW * 0.3, ry * 0.105, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        break;
+      case 'gigi':
+        ctx.fillStyle = '#FFFFFF';
+        ctx.roundRect(faceX - mouthW * 0.68, mouthY - ry * 0.05, mouthW * 1.36, ry * 0.16, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(faceX - mouthW * 0.66, mouthY + ry * 0.03);
+        ctx.lineTo(faceX + mouthW * 0.66, mouthY + ry * 0.03);
+        ctx.stroke();
+        break;
+      case 'senyum':
+        ctx.moveTo(faceX - mouthW * 0.72, mouthY - ry * 0.015);
+        ctx.quadraticCurveTo(faceX, mouthY + ry * 0.14, faceX + mouthW * 0.72, mouthY - ry * 0.015);
+        ctx.stroke();
+        break;
     }
   } else {
     ctx.beginPath();
@@ -2035,7 +2219,13 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   const hairSway = Math.sin(animTime * (params.pose === 'running' ? 9.5 : 3.2) + arch.heightScale) * moveFactor;
   const hairBob = Math.cos(animTime * (params.pose === 'running' ? 11.5 : 2.2)) * moveFactor * 0.65;
 
-  // Compute kinematics for all poses including arm/wrist test poses
+  // Compute kinematics for all poses + Tahap 02 reusable 24-clip library (A01–A24)
+  const clipId = params.animClipId;
+  const clipP = clamp(params.animProgress ?? ((animTime % 1) + 1) % 1, 0, 1);
+  const clipEase = clipP * clipP * (3 - 2 * clipP);
+  const clipPulse = Math.sin(clipP * Math.PI); // 0 -> 1 -> 0
+  const clipLoop = clipP * Math.PI * 2;
+
   let hipDrop = 0;
   let bodyLean = arch.postureLean * 0.38;
   let leftLegSwing = 0;
@@ -2045,6 +2235,11 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   let leftArmSwing = 0;
   let rightArmSwing = 0;
   let bobY = 0;
+  let jumpY = 0;
+  let wholeBodyRot = 0;
+  let shoulderLift = 0;
+  let clipHeadLookX = 0;
+  let clipHeadLookY = 0;
   let sitAmount = params.pose === 'sitting' ? 1 : 0;
 
   if (typeof params.standUpProgress === 'number') {
@@ -2053,7 +2248,169 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     bodyLean += Math.sin(t * Math.PI) * 0.22;
   }
 
-  if (params.pose === 'walking' || params.pose === 'running') {
+  if (clipId) {
+    sitAmount = 0;
+    switch (clipId) {
+      case 'A01': // Idle loop
+        bobY = Math.sin(clipLoop) * totalH * 0.004;
+        break;
+      case 'A02': // Walk slow
+        leftLegSwing = Math.sin(clipLoop) * 0.34;
+        rightLegSwing = Math.sin(clipLoop + Math.PI) * 0.34;
+        leftKneeBend = Math.max(0, Math.cos(clipLoop)) * 0.22;
+        rightKneeBend = Math.max(0, Math.cos(clipLoop + Math.PI)) * 0.22;
+        leftArmSwing = -Math.sin(clipLoop) * 0.28;
+        rightArmSwing = -Math.sin(clipLoop + Math.PI) * 0.28;
+        bobY = -Math.abs(Math.sin(clipLoop)) * totalH * 0.011;
+        break;
+      case 'A03': // Walk normal
+        leftLegSwing = Math.sin(clipLoop) * 0.56;
+        rightLegSwing = Math.sin(clipLoop + Math.PI) * 0.56;
+        leftKneeBend = Math.max(0, Math.cos(clipLoop)) * 0.36;
+        rightKneeBend = Math.max(0, Math.cos(clipLoop + Math.PI)) * 0.36;
+        leftArmSwing = -Math.sin(clipLoop) * 0.52;
+        rightArmSwing = -Math.sin(clipLoop + Math.PI) * 0.52;
+        bobY = -Math.abs(Math.sin(clipLoop)) * totalH * 0.018;
+        break;
+      case 'A04': // Walk fast
+        leftLegSwing = Math.sin(clipLoop) * 0.72;
+        rightLegSwing = Math.sin(clipLoop + Math.PI) * 0.72;
+        leftKneeBend = Math.max(0, Math.cos(clipLoop)) * 0.5;
+        rightKneeBend = Math.max(0, Math.cos(clipLoop + Math.PI)) * 0.5;
+        leftArmSwing = -Math.sin(clipLoop) * 0.74;
+        rightArmSwing = -Math.sin(clipLoop + Math.PI) * 0.74;
+        bobY = -Math.abs(Math.sin(clipLoop)) * totalH * 0.026;
+        bodyLean += 0.12;
+        break;
+      case 'A05': // Run
+        leftLegSwing = Math.sin(clipLoop) * 0.96;
+        rightLegSwing = Math.sin(clipLoop + Math.PI) * 0.96;
+        leftKneeBend = Math.max(0, Math.cos(clipLoop)) * 0.78;
+        rightKneeBend = Math.max(0, Math.cos(clipLoop + Math.PI)) * 0.78;
+        leftArmSwing = -Math.sin(clipLoop) * 1.08;
+        rightArmSwing = -Math.sin(clipLoop + Math.PI) * 1.08;
+        bobY = -Math.abs(Math.sin(clipLoop)) * totalH * 0.044;
+        bodyLean += 0.28;
+        break;
+      case 'A06': { // Start / stop
+        const env = Math.sin(clipP * Math.PI);
+        const w = clipP * Math.PI * 2;
+        leftLegSwing = Math.sin(w) * 0.48 * env;
+        rightLegSwing = -Math.sin(w) * 0.48 * env;
+        leftKneeBend = Math.max(0, Math.cos(w)) * 0.28 * env;
+        rightKneeBend = Math.max(0, -Math.cos(w)) * 0.28 * env;
+        leftArmSwing = -Math.sin(w) * 0.4 * env;
+        rightArmSwing = Math.sin(w) * 0.4 * env;
+        bodyLean += env * 0.15;
+        break;
+      }
+      case 'A07': { // Jump: crouch -> rise -> apex -> descend -> land
+        if (clipP < 0.2) {
+          const k = clipP / 0.2;
+          hipDrop = legH * 0.22 * k;
+          leftKneeBend = 0.55 * k;
+          rightKneeBend = 0.55 * k;
+          bodyLean += 0.2 * k;
+        } else if (clipP < 0.8) {
+          const u = (clipP - 0.2) / 0.6;
+          jumpY = Math.sin(u * Math.PI) * totalH * 0.19;
+          leftKneeBend = 0.35 * Math.sin(u * Math.PI);
+          rightKneeBend = 0.2 * Math.sin(u * Math.PI);
+          leftArmSwing = -0.85 * Math.sin(u * Math.PI);
+          rightArmSwing = -0.85 * Math.sin(u * Math.PI);
+        } else {
+          const k = 1 - (clipP - 0.8) / 0.2;
+          hipDrop = legH * 0.16 * k;
+          leftKneeBend = 0.42 * k;
+          rightKneeBend = 0.42 * k;
+        }
+        break;
+      }
+      case 'A08': { // Fall / recover
+        if (clipP < 0.35) {
+          const k = clipP / 0.35;
+          wholeBodyRot = k * k * 1.18 * (turnDir >= 0 ? 1 : -1);
+          hipDrop = legH * 0.45 * k * k;
+        } else if (clipP < 0.62) {
+          wholeBodyRot = 1.18 * (turnDir >= 0 ? 1 : -1);
+          hipDrop = legH * 0.45;
+        } else {
+          const k = 1 - (clipP - 0.62) / 0.38;
+          const e = k * k * (3 - 2 * k);
+          wholeBodyRot = e * 1.18 * (turnDir >= 0 ? 1 : -1);
+          hipDrop = legH * 0.45 * e;
+          bodyLean += Math.sin((1 - e) * Math.PI) * 0.24;
+        }
+        break;
+      }
+      case 'A09': // Sit down
+        sitAmount = clipEase;
+        bodyLean += Math.sin(clipP * Math.PI) * 0.22;
+        break;
+      case 'A10': // Sit idle
+        sitAmount = 1;
+        bobY = Math.sin(clipLoop) * totalH * 0.004;
+        break;
+      case 'A11': // Stand up
+        sitAmount = 1 - clipEase;
+        bodyLean += Math.sin(clipP * Math.PI) * 0.24;
+        break;
+      case 'A12': // Crouch
+        hipDrop = legH * 0.34 * clipPulse;
+        leftKneeBend = 0.78 * clipPulse;
+        rightKneeBend = 0.78 * clipPulse;
+        leftLegSwing = 0.38 * clipPulse;
+        rightLegSwing = 0.38 * clipPulse;
+        bodyLean += 0.34 * clipPulse;
+        break;
+      case 'A13': // Bend / reach
+        bodyLean += 0.52 * clipPulse;
+        hipDrop = legH * 0.08 * clipPulse;
+        break;
+      case 'A14': // Lean
+        bodyLean -= 0.28 * clipPulse;
+        leftLegSwing = 0.14 * clipPulse;
+        break;
+      case 'A15': { // Lie down cleanly resting ON TOP of mattress/surface (zero sink below groundY!)
+        wholeBodyRot = -clipEase * 1.48;
+        hipDrop = 0;
+        break;
+      }
+      case 'A16': { // Get up from lying on top of mattress/surface
+        const k = 1 - clipEase;
+        wholeBodyRot = -k * 1.48;
+        hipDrop = 0;
+        bodyLean += Math.sin(clipP * Math.PI) * 0.2;
+        break;
+      }
+      case 'A17': // Head look
+        clipHeadLookX = Math.sin(clipP * Math.PI) * 0.85 * (turnDir >= 0 ? 1 : -1);
+        clipHeadLookY = Math.sin(clipP * Math.PI * 2) * 0.12;
+        break;
+      case 'A18': // Nod / shake
+        clipHeadLookY = Math.sin(clipP * Math.PI * 4) * 0.42 * Math.sin(clipP * Math.PI);
+        clipHeadLookX = Math.sin(clipP * Math.PI * 2) * 0.25 * (clipP > 0.5 ? 1 : 0);
+        break;
+      case 'A22': // Shrug
+        shoulderLift = -totalH * 0.028 * clipPulse;
+        break;
+      case 'A23': // Talk gesture
+        bobY = Math.sin(clipLoop) * totalH * 0.005;
+        clipHeadLookY = Math.sin(clipLoop * 2) * 0.12;
+        break;
+      case 'A24': // React / recoil
+        bodyLean -= 0.34 * clipPulse;
+        hipDrop = legH * 0.06 * clipPulse;
+        clipHeadLookY = -0.18 * clipPulse;
+        break;
+    }
+    if (typeof params.sitOverride === 'number') {
+      sitAmount = clamp(params.sitOverride, 0, 1);
+    }
+    if (sitAmount > 0.01) {
+      hipDrop += legH * (1 - seatRatio / arch.legRatio) * 0.68 * sitAmount;
+    }
+  } else if (params.pose === 'walking' || params.pose === 'running') {
     const isRun = params.pose === 'running';
     const speed = isRun ? 11.5 : 5.4;
     const stride = isRun ? 0.92 : 0.56;
@@ -2073,8 +2430,8 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   // Foot anchor in world-2D
   const cx = params.cx;
   const groundY = params.groundY;
-  const hipY = groundY - legH + hipDrop + bobY;
-  const torsoTopY = hipY - torsoH + breath;
+  const hipY = groundY - legH + hipDrop + bobY - jumpY;
+  const torsoTopY = hipY - torsoH + breath + shoulderLift;
   const neckY = torsoTopY - headH * 0.05;
   const headCenterY = neckY - headRy * 0.92;
 
@@ -2084,20 +2441,32 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.scale(-1, 1);
   }
 
-  // Contact shadow on ground beneath character
+  // Contact shadow on ground beneath character (softens when jumping)
   if (drawShadow) {
     ctx.save();
     const shadowOffsetX = -lx * totalH * 0.06;
-    const shadowScale = sitAmount > 0.5 ? 1.15 : 1.0;
+    const airScale = clamp(1 - jumpY / (totalH * 0.4), 0.52, 1);
+    const shadowScale = (sitAmount > 0.5 ? 1.15 : 1.0) * airScale;
     const grad = ctx.createRadialGradient(shadowOffsetX, groundY, 2, shadowOffsetX, groundY, headW * 0.68 * shadowScale);
-    grad.addColorStop(0, 'rgba(26, 20, 18, 0.42)');
-    grad.addColorStop(0.55, 'rgba(26, 20, 18, 0.16)');
+    grad.addColorStop(0, `rgba(26, 20, 18, ${(0.42 * airScale).toFixed(2)})`);
+    grad.addColorStop(0.55, `rgba(26, 20, 18, ${(0.16 * airScale).toFixed(2)})`);
     grad.addColorStop(1, 'rgba(26, 20, 18, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.ellipse(shadowOffsetX, groundY + 1, headW * 0.7 * shadowScale, totalH * 0.036, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+
+  // Whole-body transform around mattress/surface pivot (A15/A16 stay strictly ABOVE groundY!)
+  if (Math.abs(wholeBodyRot) > 0.005) {
+    const rotAmt = clamp(Math.abs(wholeBodyRot) / 1.48, 0, 1);
+    const pivotY = groundY - totalH * 0.1;
+    // Lift body slightly as it lays flat so rounded head & torso rest squarely ON TOP of mattress
+    ctx.translate(0, -headRx * 0.42 * rotAmt);
+    ctx.translate(0, pivotY);
+    ctx.rotate(wholeBodyRot);
+    ctx.translate(0, -pivotY);
   }
 
   // Lean transform around hips (+ gentle sob shake when crying heavily)
@@ -2125,9 +2494,10 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
       const standFootX = hipX + side * torsoW * 0.03;
       const standFootY = groundY;
 
-      const sitKneeX = hipX + (is3Q ? turnDir * legH * 0.14 : side * torsoW * 0.14);
-      const sitKneeY = hipY + legH * 0.08;
-      const sitFootX = sitKneeX + side * torsoW * 0.02;
+      // Clear readable seated thigh -> bent knee -> vertical shin -> planted foot (zero leg collapse!)
+      const sitKneeX = hipX + (is3Q ? turnDir * legH * 0.31 : side * torsoW * 0.18);
+      const sitKneeY = hipY + legH * 0.04;
+      const sitFootX = sitKneeX + (is3Q ? turnDir * legH * 0.05 : side * torsoW * 0.02);
       const sitFootY = groundY;
 
       return {
@@ -2160,9 +2530,182 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
 
   const makeArm = (side: -1 | 1, swing: number) => {
     const sx = side * shoulderHalf;
+    const reachDir = turnDir < 0 ? -1 : turnDir > 0 ? 1 : side;
+
+    // Tahap 02.1 explicit contact arm pose overrides (guarantee grip locks cleanly onto target!)
+    if (params.armPoseOverride === 'push_trolley') {
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + reachDir * torsoW * 0.44,
+        ey: shoulderY + armLen * 0.22,
+        hx: sx + reachDir * torsoW * 0.88,
+        hy: shoulderY + armLen * 0.16,
+      };
+    }
+
+    if (params.armPoseOverride === 'steer_wheel') {
+      const steerOffset = side === 1 ? -0.06 : 0.06;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + reachDir * torsoW * 0.38,
+        ey: shoulderY + armLen * 0.32,
+        hx: sx + reachDir * torsoW * 0.72,
+        hy: shoulderY + armLen * (0.14 + steerOffset),
+      };
+    }
+
+    if (params.armPoseOverride === 'carry_box') {
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + side * torsoW * 0.26 + reachDir * torsoW * 0.16,
+        ey: shoulderY + armLen * 0.42,
+        hx: reachDir * torsoW * 0.36 + side * torsoW * 0.34,
+        hy: shoulderY + armLen * 0.34,
+      };
+    }
+
+    if (params.armPoseOverride === 'pull_door' && ((turnDir >= 0 && side === 1) || (turnDir < 0 && side === -1))) {
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + reachDir * torsoW * 0.42,
+        ey: shoulderY + armLen * 0.28,
+        hx: sx + reachDir * torsoW * 0.94,
+        hy: shoulderY + armLen * 0.22,
+      };
+    }
+
+    if (params.armPoseOverride === 'write_desk' && side === 1) {
+      const scribble = Math.sin(animTime * 9.5) * torsoW * 0.07;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + reachDir * torsoW * 0.36,
+        ey: shoulderY + armLen * 0.36,
+        hx: sx + reachDir * torsoW * 0.62 + scribble,
+        hy: shoulderY + armLen * 0.48,
+      };
+    }
+
+    // Tahap 02 clip-driven arm choreography (A13, A19, A20, A21, A22, A23, A24)
+    if (clipId === 'A13' && side === 1) {
+      const k = clipPulse;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + torsoW * (0.28 + 0.24 * k),
+        ey: shoulderY + armLen * (0.48 - 0.12 * k),
+        hx: sx + torsoW * (0.22 + 0.68 * k),
+        hy: shoulderY + armLen * (0.86 - 0.46 * k),
+      };
+    }
+
+    if (clipId === 'A19' && side === 1) {
+      const k = Math.sin(Math.min(1, clipP) * Math.PI);
+      const waveOsc = Math.sin(clipP * Math.PI * 6) * torsoW * 0.22 * k;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + torsoW * (0.2 + 0.24 * k),
+        ey: lerp(shoulderY + armLen * 0.48, shoulderY - armLen * 0.18, k),
+        hx: sx + torsoW * (0.2 + 0.36 * k) + waveOsc,
+        hy: lerp(shoulderY + armLen * 0.9, shoulderY - armLen * 0.7, k),
+      };
+    }
+
+    if (clipId === 'A20' && side === 1) {
+      const k = Math.sin(clipP * Math.PI);
+      const pDir = turnDir < 0 ? -1 : 1;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + pDir * torsoW * (0.24 + 0.34 * k),
+        ey: lerp(shoulderY + armLen * 0.48, shoulderY + armLen * 0.04, k),
+        hx: sx + pDir * torsoW * (0.22 + 0.92 * k),
+        hy: lerp(shoulderY + armLen * 0.88, shoulderY - armLen * 0.08, k),
+      };
+    }
+
+    if (clipId === 'A21') {
+      const k = clipEase;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + side * torsoW * lerp(0.24, 0.32, k),
+        ey: shoulderY + armLen * lerp(0.48, 0.42, k),
+        hx: lerp(sx + side * torsoW * 0.2, -side * torsoW * 0.28, k),
+        hy: shoulderY + armLen * lerp(0.88, side === 1 ? 0.36 : 0.44, k),
+      };
+    }
+
+    if (clipId === 'A22') {
+      const k = clipPulse;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + side * torsoW * (0.24 + 0.32 * k),
+        ey: shoulderY + armLen * (0.48 - 0.14 * k),
+        hx: sx + side * torsoW * (0.2 + 0.56 * k),
+        hy: shoulderY + armLen * (0.88 - 0.54 * k),
+      };
+    }
+
+    if (clipId === 'A23') {
+      const wave = Math.sin(clipLoop + (side === 1 ? 0 : Math.PI));
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + side * torsoW * (0.26 + Math.abs(wave) * 0.12),
+        ey: shoulderY + armLen * (0.42 - Math.max(0, wave) * 0.08),
+        hx: sx + side * torsoW * (0.34 + wave * 0.16),
+        hy: shoulderY + armLen * (0.34 - Math.max(0, wave) * 0.22),
+      };
+    }
+
+    if (clipId === 'A24') {
+      const k = clipPulse;
+      return {
+        sx,
+        sy: shoulderY,
+        ex: sx + side * torsoW * (0.24 + 0.22 * k),
+        ey: shoulderY + armLen * (0.48 - 0.2 * k),
+        hx: sx + side * torsoW * (0.2 + 0.26 * k),
+        hy: shoulderY + armLen * (0.86 - 0.62 * k),
+      };
+    }
+
+    // Tahap 02 held-prop contact override (when holding prop, constraint wins over idle swing!)
+    if (params.heldProp && params.heldProp.kind !== 'none') {
+      const hp = params.heldProp;
+      const activeHand = hp.hand === 'both' || (hp.hand === 'right' && side === 1) || (hp.hand === 'left' && side === -1);
+      if (activeHand) {
+        const reachDir = turnDir < 0 ? -1 : turnDir > 0 ? 1 : side;
+        if (hp.nearMouth) {
+          return {
+            sx,
+            sy: shoulderY,
+            ex: sx + side * torsoW * 0.36,
+            ey: shoulderY + armLen * 0.24,
+            hx: reachDir * torsoW * 0.14,
+            hy: headCenterY + headRy * 0.38,
+          };
+        }
+        return {
+          sx,
+          sy: shoulderY,
+          ex: sx + side * torsoW * (hp.hand === 'both' ? 0.28 : 0.34),
+          ey: shoulderY + armLen * 0.42,
+          hx: hp.hand === 'both' ? side * torsoW * 0.22 : sx + reachDir * torsoW * 0.46,
+          hy: shoulderY + armLen * (hp.kind === 'tas_belanja' ? 0.72 : 0.28),
+        };
+      }
+    }
 
     // Specialized arm/wrist joint test poses
-    if (params.pose === 'elbow_bend') {
+    if (!clipId && params.pose === 'elbow_bend') {
       if (side === 1) {
         return {
           sx,
@@ -2183,7 +2726,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
       };
     }
 
-    if (params.pose === 'raise_hand') {
+    if (!clipId && params.pose === 'raise_hand') {
       if (side === 1) {
         return {
           sx,
@@ -2196,7 +2739,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
       }
     }
 
-    if (params.pose === 'wave') {
+    if (!clipId && params.pose === 'wave') {
       if (side === 1) {
         const waveOsc = Math.sin(animTime * 8.5) * torsoW * 0.22;
         return {
@@ -2210,7 +2753,7 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
       }
     }
 
-    if (params.pose === 'hold_item') {
+    if (!clipId && params.pose === 'hold_item') {
       if (side === 1) {
         return {
           sx,
@@ -2274,8 +2817,163 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     ctx.restore();
   };
 
-  // Draw optional held prop for wrist joint testing (`hold_item` pose)
+  // Draw optional held prop for wrist joint testing (`hold_item` pose) + Tahap 02 interaction props
   const drawHeldItem = () => {
+    const hp = params.heldProp;
+    if (hp && hp.kind !== 'none') {
+      const px = hp.hand === 'both' ? (armL.hx + armR.hx) * 0.5 : hp.hand === 'left' ? armL.hx : armR.hx;
+      const py = hp.hand === 'both' ? (armL.hy + armR.hy) * 0.5 : hp.hand === 'left' ? armL.hy : armR.hy;
+      ctx.save();
+      ctx.translate(px, py);
+      if (hp.tilt) ctx.rotate(hp.tilt);
+      ctx.strokeStyle = V2_PALETTE.outline;
+      ctx.lineWidth = Math.max(1.3, outlineW * 0.72);
+      const u = handR;
+      switch (hp.kind) {
+        case 'ponsel':
+          ctx.fillStyle = '#252932';
+          ctx.beginPath();
+          ctx.roundRect(-u * 0.9, -u * 2.2, u * 1.8, u * 3.1, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#7EC8F2';
+          ctx.fillRect(-u * 0.66, -u * 1.82, u * 1.32, u * 2.2);
+          break;
+        case 'buku':
+          ctx.fillStyle = hp.openBook ? '#F6F1E4' : '#355D82';
+          ctx.beginPath();
+          if (hp.openBook) {
+            ctx.roundRect(-u * 2.8, -u * 1.9, u * 5.6, u * 3.2, 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(0, -u * 1.9);
+            ctx.lineTo(0, u * 1.3);
+            ctx.stroke();
+          } else {
+            ctx.roundRect(-u * 1.6, -u * 2.2, u * 3.2, u * 4.0, 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#F6C453';
+            ctx.fillRect(-u * 1.15, -u * 1.4, u * 2.3, u * 0.5);
+          }
+          break;
+        case 'gelas':
+          ctx.fillStyle = '#EFE6D5';
+          ctx.beginPath();
+          ctx.roundRect(-u * 0.3, -u * 2.0, u * 1.9, u * 2.2, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(u * 1.6, -u * 0.9, u * 0.56, -Math.PI * 0.5, Math.PI * 0.5);
+          ctx.stroke();
+          ctx.fillStyle = '#8F5936';
+          ctx.fillRect(-u * 0.15, -u * 1.25, u * 1.6, u * 0.55);
+          break;
+        case 'botol':
+          ctx.fillStyle = '#88C9E8';
+          ctx.beginPath();
+          ctx.roundRect(-u * 0.85, -u * 2.8, u * 1.7, u * 3.6, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#2A5570';
+          ctx.fillRect(-u * 0.5, -u * 3.4, u * 1.0, u * 0.65);
+          break;
+        case 'sendok':
+          ctx.strokeStyle = '#B8BEC8';
+          ctx.lineWidth = Math.max(2.0, outlineW * 0.95);
+          ctx.beginPath();
+          ctx.moveTo(0, u * 0.9);
+          ctx.lineTo(0, -u * 2.1);
+          ctx.stroke();
+          ctx.fillStyle = '#D6DBE4';
+          ctx.strokeStyle = V2_PALETTE.outline;
+          ctx.lineWidth = Math.max(1.1, outlineW * 0.6);
+          ctx.beginPath();
+          ctx.ellipse(0, -u * 2.55, u * 0.72, u * 0.95, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          break;
+        case 'piring':
+          ctx.fillStyle = '#F7F3EA';
+          ctx.beginPath();
+          ctx.ellipse(0, -u * 0.3, u * 3.0, u * 0.88, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#E09A4F';
+          ctx.beginPath();
+          ctx.ellipse(0, -u * 0.62, u * 1.4, u * 0.52, 0, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        case 'pena':
+          ctx.rotate(-0.45);
+          ctx.fillStyle = '#285A9E';
+          ctx.fillRect(-u * 0.3, -u * 2.9, u * 0.6, u * 3.4);
+          ctx.strokeRect(-u * 0.3, -u * 2.9, u * 0.6, u * 3.4);
+          ctx.fillStyle = '#D9B66C';
+          ctx.beginPath();
+          ctx.moveTo(-u * 0.3, u * 0.5);
+          ctx.lineTo(u * 0.3, u * 0.5);
+          ctx.lineTo(0, u * 1.25);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          break;
+        case 'laptop':
+          ctx.fillStyle = '#747D8C';
+          ctx.beginPath();
+          ctx.roundRect(-u * 3.0, -u * 2.6, u * 6.0, u * 3.5, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#4A5568';
+          ctx.fillRect(-u * 3.4, u * 0.6, u * 6.8, u * 0.55);
+          ctx.strokeRect(-u * 3.4, u * 0.6, u * 6.8, u * 0.55);
+          break;
+        case 'obeng':
+          ctx.rotate(0.5);
+          ctx.fillStyle = '#D95338';
+          ctx.beginPath();
+          ctx.roundRect(-u * 0.5, -u * 0.9, u * 1.0, u * 2.0, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#CBD0D8';
+          ctx.fillRect(-u * 0.16, -u * 3.6, u * 0.32, u * 2.8);
+          ctx.strokeRect(-u * 0.16, -u * 3.6, u * 0.32, u * 2.8);
+          break;
+        case 'alat_ukur':
+          ctx.fillStyle = '#E8B838';
+          ctx.beginPath();
+          ctx.roundRect(-u * 1.2, -u * 1.1, u * 2.4, u * 2.2, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#F2F4F7';
+          ctx.fillRect(u * 1.1, -u * 0.35, u * 2.4, u * 0.7);
+          ctx.strokeRect(u * 1.1, -u * 0.35, u * 2.4, u * 0.7);
+          break;
+        case 'kardus':
+          ctx.fillStyle = '#C79B68';
+          ctx.beginPath();
+          ctx.roundRect(-u * 3.4, -u * 2.7, u * 6.8, u * 5.0, 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#DFC092';
+          ctx.fillRect(-u * 3.4, -u * 0.6, u * 6.8, u * 0.6);
+          break;
+        case 'tas_belanja':
+          ctx.fillStyle = '#D66B4F';
+          ctx.beginPath();
+          ctx.roundRect(-u * 1.9, u * 0.3, u * 3.8, u * 4.2, 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(0, u * 0.3, u * 1.0, Math.PI, 0);
+          ctx.stroke();
+          break;
+      }
+      ctx.restore();
+      return;
+    }
+
     if (params.pose !== 'hold_item') return;
     ctx.save();
     const px = armR.hx;
@@ -2591,8 +3289,8 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
   ctx.restore();
 
   // 8. Head with soft shading & warm light highlight
-  const headLookX = params.headLookX ?? 0;
-  const headLookY = params.headLookY ?? 0;
+  const headLookX = clamp((params.headLookX ?? 0) + clipHeadLookX, -1, 1);
+  const headLookY = clamp((params.headLookY ?? 0) + clipHeadLookY, -1, 1);
 
   ctx.save();
   drawHeadPath(ctx, arch.headShape, 0, headCenterY, headRx, headRy);
@@ -2667,7 +3365,10 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     animTime,
     params.eyeSizeScale ?? 1,
     params.browThicknessScale ?? 1,
-    'base'
+    'base',
+    params.expressionIntensity ?? 1,
+    params.mouthShape,
+    params.fx
   );
 
   // 9. Front hair layer (crown/bangs automatically respecting headwear occlusion!)
@@ -2706,7 +3407,10 @@ export function drawV2Character(ctx: CanvasRenderingContext2D, params: Character
     animTime,
     params.eyeSizeScale ?? 1,
     params.browThicknessScale ?? 1,
-    'brows'
+    'brows',
+    params.expressionIntensity ?? 1,
+    params.mouthShape,
+    params.fx
   );
 
   // 10. Headwear (standalone accessory takes priority over outfit hat)

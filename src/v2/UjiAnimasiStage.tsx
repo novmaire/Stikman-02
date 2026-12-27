@@ -1,15 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Pause, Play, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   ALL_HAIR_STYLES,
-  CAMERA_PRESETS,
   CHARACTER_ARCHETYPES,
-  ENVIRONMENT_COLLECTION,
-  EXPRESSION_OPTIONS,
-  HAIR_COLORS,
-  HEADWEAR_OPTIONS,
   LIGHTING_PRESETS,
   OUTFIT_COLLECTION,
   getArchetype,
@@ -18,29 +13,56 @@ import {
 } from './catalog';
 import { CharacterRenderParams, drawV2Character } from './characterRenderer';
 import {
-  BuiltEnvironment,
-  applyLightingToScene,
-  buildEnvironment,
-  detectSoftwareWebGL,
-} from './threeEnvironments';
+  ANIM_CLIPS_24,
+  DEMO_SCENES_6,
+  EXPRESSION_CODES_10,
+  INTERACTIONS_12,
+  MOUTH_SHAPE_OPTIONS,
+  getClipDef,
+  getDemoDef,
+  getExpressionCodeDef,
+  getInteractionDef,
+} from './tahap2Catalog';
+import { BuiltDemoScene, D06FramingMode, buildDemoScene, evaluateDemoFrame } from './tahap2DemoScenes';
 import {
-  CameraPresetId,
+  AnimClipId,
+  DEFAULT_EXPRESSION_EFFECTS,
+  DemoSceneId,
+  ExpressionCodeId,
+  ExpressionEffects,
+  InteractionActionContract,
+  InteractionId,
+  InteractionPropKind,
+  MouthShapeId,
+  StageTabId,
+} from './tahap2Types';
+import { detectSoftwareWebGL } from './threeEnvironments';
+import {
   CharacterAngle,
-  CharacterExpression,
-  CharacterPose,
   CharacterTypeId,
-  EnvironmentId,
   HairStyleId,
-  HeadwearId,
   LightingPresetId,
   OutfitId,
 } from './types';
 
-type AnimModeId = 'test_01' | CharacterPose;
-
-const DURATION = 8.0;
 const CHAR_TEX_W = 512;
 const CHAR_TEX_H = 640;
+const MAX_ACTORS = 6;
+const SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const;
+
+const ORIENTATION_OPTIONS: { id: CharacterAngle; label: string }[] = [
+  { id: 'three_quarter_left', label: '3/4 Kiri' },
+  { id: 'front', label: 'Depan' },
+  { id: 'three_quarter_right', label: '3/4 Kanan' },
+];
+
+const STAGE_TABS: { id: StageTabId; label: string }[] = [
+  { id: 'clips', label: 'Gerakan Dasar' },
+  { id: 'expressions', label: 'Ekspresi' },
+  { id: 'interactions', label: 'Interaksi' },
+  { id: 'demos', label: 'Uji Adegan' },
+  { id: 'qc', label: 'QC Checklist' },
+];
 
 interface ActorRig {
   canvas: HTMLCanvasElement;
@@ -64,7 +86,6 @@ function createActorRig(): ActorRig {
 
   const worldH = 1.92;
   const worldW = worldH * (CHAR_TEX_W / CHAR_TEX_H);
-  // Bottom-center pivot so position.y = 0 sits flush on the 3D floor!
   const geo = new THREE.PlaneGeometry(worldW, worldH);
   geo.translate(0, worldH / 2, 0);
 
@@ -78,7 +99,6 @@ function createActorRig(): ActorRig {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.renderOrder = 2;
 
-  // Soft 3D contact shadow disc grounded just above floor (prevents Z-fighting)
   const shadowCanvas = document.createElement('canvas');
   shadowCanvas.width = 128;
   shadowCanvas.height = 128;
@@ -116,7 +136,10 @@ function createActorRig(): ActorRig {
   return { canvas, ctx, texture, mesh, shadowMesh, dispose };
 }
 
-function updateActorTexture(rig: ActorRig, params: Omit<CharacterRenderParams, 'cx' | 'groundY' | 'baseHeight' | 'drawShadow'>) {
+function updateActorTexture(
+  rig: ActorRig,
+  params: Omit<CharacterRenderParams, 'cx' | 'groundY' | 'baseHeight' | 'drawShadow'>
+) {
   rig.ctx.clearRect(0, 0, CHAR_TEX_W, CHAR_TEX_H);
   drawV2Character(rig.ctx, {
     ...params,
@@ -128,95 +151,454 @@ function updateActorTexture(rig: ActorRig, params: Omit<CharacterRenderParams, '
   rig.texture.needsUpdate = true;
 }
 
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
-}
+function buildInteractionPreviewState(
+  interactionId: InteractionId,
+  propKind: InteractionPropKind,
+  progress: number
+): {
+  clipA: AnimClipId;
+  clipB: AnimClipId;
+  heldA?: CharacterRenderParams['heldProp'];
+  heldB?: CharacterRenderParams['heldProp'];
+  contract: InteractionActionContract;
+  lookY: number;
+} {
+  const def = getInteractionDef(interactionId);
+  const p = Math.max(0, Math.min(1, progress));
+  const phase =
+    p < 0.2 ? 'pendekatan' : p < 0.35 ? 'kontak' : p < 0.72 ? 'aksi' : p < 0.88 ? 'lepas' : 'pemulihan';
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
+  let clipA: AnimClipId = 'A01';
+  let clipB: AnimClipId = 'A01';
+  let heldA: CharacterRenderParams['heldProp'] = undefined;
+  let heldB: CharacterRenderParams['heldProp'] = undefined;
+  let lookY = 0;
+  let owner = 'none';
 
-function easeInOut(t: number): number {
-  const c = clamp01(t);
-  return c * c * (3 - 2 * c);
-}
-
-function getBeatLabel(t: number, mode: AnimModeId): string {
-  if (mode !== 'test_01') {
-    const map: Record<CharacterPose, string> = {
-      standing: 'Pose Berdiri',
-      sitting: 'Pose Duduk',
-      walking: 'Pose Berjalan',
-      running: 'Pose Berlari',
-      elbow_bend: 'Pose Tekuk Siku',
-      raise_hand: 'Pose Angkat Tangan',
-      wave: 'Pose Melambaikan Tangan',
-      hold_item: 'Pose Memegang Benda',
-    };
-    return map[mode];
+  switch (interactionId) {
+    case 'I01':
+      clipA = p < 0.28 || p > 0.82 ? 'A13' : 'A01';
+      if (p >= 0.28 && p <= 0.82 && propKind !== 'none') {
+        heldA = { kind: propKind, hand: 'right' };
+        owner = 'actor_a.right_hand';
+      } else {
+        owner = 'surface_table';
+      }
+      break;
+    case 'I02':
+      clipA = 'A10';
+      if (propKind !== 'none') {
+        const drinking = p >= 0.25 && p <= 0.76;
+        heldA = { kind: propKind, hand: 'right', nearMouth: drinking, tilt: drinking ? -0.46 : 0 };
+        owner = 'actor_a.right_hand';
+      }
+      break;
+    case 'I03':
+      clipA = 'A10';
+      if (propKind !== 'none') {
+        const bite = p >= 0.32 && p <= 0.72 && Math.sin(p * Math.PI * 3) > 0;
+        heldA = { kind: propKind, hand: 'right', nearMouth: bite };
+        owner = 'actor_a.right_hand';
+      }
+      break;
+    case 'I04':
+      clipA = 'A10';
+      lookY = 0.42;
+      heldA =
+        propKind === 'buku'
+          ? { kind: 'buku', hand: 'both', openBook: true }
+          : { kind: 'pena', hand: 'right', tilt: Math.sin(p * Math.PI * 8) * 0.14 };
+      owner = 'actor_a.hand';
+      break;
+    case 'I05':
+      clipA = 'A23';
+      lookY = 0.36;
+      heldA = { kind: propKind === 'none' ? 'ponsel' : propKind, hand: 'both' };
+      owner = 'actor_a.both_hands';
+      break;
+    case 'I06':
+      clipA = p < 0.35 ? 'A09' : p < 0.7 ? 'A10' : 'A11';
+      owner = p >= 0.35 && p < 0.7 ? 'seat_anchor' : 'floor';
+      break;
+    case 'I07':
+      clipA = p >= 0.18 && p <= 0.85 ? 'A13' : 'A01';
+      owner = 'hinge_pivot_door';
+      break;
+    case 'I08':
+      clipA = p >= 0.2 && p <= 0.85 ? 'A02' : 'A01';
+      heldA = { kind: propKind === 'none' ? 'kardus' : propKind, hand: 'both' };
+      owner = 'actor_a.both_hands';
+      break;
+    case 'I09': {
+      const transferred = p >= 0.5;
+      clipA = p >= 0.3 && p <= 0.75 ? 'A13' : 'A01';
+      clipB = p >= 0.2 && p <= 0.65 ? 'A13' : 'A01';
+      const item = propKind === 'none' ? 'buku' : propKind;
+      heldA = transferred ? { kind: item, hand: 'right' } : undefined;
+      heldB = !transferred ? { kind: item, hand: 'left' } : undefined;
+      owner = transferred ? 'actor_a.right_hand (1 instance)' : 'actor_b.left_hand (1 instance)';
+      break;
+    }
+    case 'I10':
+      clipA = p >= 0.2 && p <= 0.8 ? 'A13' : 'A01';
+      clipB = p >= 0.2 && p <= 0.8 ? 'A13' : 'A01';
+      owner = p >= 0.35 && p <= 0.72 ? 'shared_handshake' : 'none';
+      break;
+    case 'I11':
+      clipA = 'A23';
+      heldA = { kind: propKind === 'none' ? 'obeng' : propKind, hand: 'right', tilt: Math.sin(p * Math.PI * 6) * 0.32 };
+      owner = 'actor_a.right_hand';
+      break;
+    case 'I12':
+      clipA = p < 0.25 ? 'A03' : p < 0.45 ? 'A13' : p < 0.7 ? 'A09' : 'A10';
+      owner = p >= 0.7 ? 'car_driver_seat' : 'car_exterior';
+      break;
   }
-  if (t < 2) return '0–2 dtk · Establishing kamar & dua karakter';
-  if (t < 4) return '2–4 dtk · Karakter laki-laki berdiri dari tepi kasur';
-  if (t < 7) return '4–7 dtk · Berjalan menuju karakter perempuan';
-  return '7–8 dtk · Keduanya saling menoleh';
+
+  return {
+    clipA,
+    clipB,
+    heldA,
+    heldB,
+    lookY,
+    contract: {
+      actorId: def.requiresSecondActor ? 'actor_a & actor_b' : 'actor_a',
+      clipId: clipA,
+      targetId: propKind === 'none' ? def.props[0] : `${propKind}_01`,
+      start: 0,
+      end: def.duration,
+      hand: def.hand,
+      anchor: def.anchor,
+      pose: def.name,
+      contactStart: +(def.duration * 0.25).toFixed(2),
+      contactEnd: +(def.duration * 0.8).toFixed(2),
+      attachmentOwner: owner,
+      stateBefore: def.stateBefore,
+      stateAfter: def.stateAfter,
+      currentPhase: phase,
+    },
+  };
 }
 
 export const UjiAnimasiStage: React.FC = () => {
-  const mountRef = useRef<HTMLDivElement | null>(null);
-
+  const [activeTab, setActiveTab] = useState<StageTabId>('clips');
   const [isPlaying, setIsPlaying] = useState(true);
+  const [speed, setSpeed] = useState<number>(1);
   const [time, setTime] = useState(0);
-  const [animMode, setAnimMode] = useState<AnimModeId>('test_01');
-  const [envId, setEnvId] = useState<EnvironmentId>('kamar_tidur');
+  const [angle, setAngle] = useState<CharacterAngle>('three_quarter_right');
   const [lightingId, setLightingId] = useState<LightingPresetId>('pagi');
-  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('tiga_perempat');
 
-  const [maleCharId, setMaleCharId] = useState<CharacterTypeId>('male_std');
-  const [maleOutfitId, setMaleOutfitId] = useState<OutfitId>('piyama');
-  const [maleHairId, setMaleHairId] = useState<HairStyleId>('m_pendek_natural');
-  const [maleHairColor, setMaleHairColor] = useState<string>('#29272B');
-  const [femaleCharId, setFemaleCharId] = useState<CharacterTypeId>('female_std');
-  const [femaleOutfitId, setFemaleOutfitId] = useState<OutfitId>('sweater');
-  const [femaleHairId, setFemaleHairId] = useState<HairStyleId>('f_panjang_lurus');
-  const [femaleHairColor, setFemaleHairColor] = useState<string>('#49352D');
-  const [headwear, setHeadwear] = useState<HeadwearId>('none');
-  const [expression, setExpression] = useState<CharacterExpression>('netral');
+  // Shared test character & outfit (allows testing male/female & short/long sleeve!)
+  const [charId, setCharId] = useState<CharacterTypeId>('male_std');
+  const [outfitId, setOutfitId] = useState<OutfitId>('kaus');
+  const [hairId, setHairId] = useState<HairStyleId>('m_pendek_natural');
+  const [hairColor, setHairColor] = useState<string>('#29272B');
+
+  // Tab 1: 24 clips
+  const [selectedClipId, setSelectedClipId] = useState<AnimClipId>('A03');
+
+  // Tab 2: 10 expressions + intensity + 6 optional FX (ALL OFF by default!) + mouth shape
+  const [selectedExpCode, setSelectedExpCode] = useState<ExpressionCodeId>('E01');
+  const [expIntensity, setExpIntensity] = useState<number>(100);
+  const [fx, setFx] = useState<ExpressionEffects>({ ...DEFAULT_EXPRESSION_EFFECTS });
+  const [mouthShape, setMouthShape] = useState<MouthShapeId | 'auto'>('auto');
+  const [isTalking, setIsTalking] = useState(false);
+  const [forceBlink, setForceBlink] = useState(false);
+
+  // Tab 3: 12 interactions
+  const [selectedInteractionId, setSelectedInteractionId] = useState<InteractionId>('I01');
+  const [selectedPropKind, setSelectedPropKind] = useState<InteractionPropKind>('ponsel');
+
+  // Tab 4: 6 3D Demos
+  const [selectedDemoId, setSelectedDemoId] = useState<DemoSceneId>('D01');
+  const [d06Framing, setD06Framing] = useState<D06FramingMode>('exterior');
+  const [demoBeatLabel, setDemoBeatLabel] = useState('');
+  const [demoContract, setDemoContract] = useState<InteractionActionContract | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
-  // Refs for stable animation loop without tearing down WebGL context
-  const stateRef = useRef({
+  // Refs for 2D canvas (Tabs 1-3) and Three.js WebGL stage (Tab 4)
+  const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
+  const mount3dRef = useRef<HTMLDivElement | null>(null);
+  const timeRef = useRef(0);
+
+  const currentDuration = useMemo(() => {
+    if (activeTab === 'clips') return getClipDef(selectedClipId).duration;
+    if (activeTab === 'expressions') return 2.4;
+    if (activeTab === 'interactions') return getInteractionDef(selectedInteractionId).duration;
+    if (activeTab === 'demos') return getDemoDef(selectedDemoId).duration;
+    return 1;
+  }, [activeTab, selectedClipId, selectedInteractionId, selectedDemoId]);
+
+  const currentClipDef = getClipDef(selectedClipId);
+  const currentExpDef = getExpressionCodeDef(selectedExpCode);
+  const currentInteractionDef = getInteractionDef(selectedInteractionId);
+  const currentDemoDef = getDemoDef(selectedDemoId);
+
+  // Keep selectedPropKind compatible when switching interaction
+  useEffect(() => {
+    const def = getInteractionDef(selectedInteractionId);
+    if (!def.compatibleProps.includes(selectedPropKind)) {
+      setSelectedPropKind(def.defaultProp);
+    }
+  }, [selectedInteractionId, selectedPropKind]);
+
+  // Reset timeline smoothly on tab/clip/interaction/demo switch
+  const handleReset = () => {
+    timeRef.current = 0;
+    setTime(0);
+    setIsPlaying(true);
+  };
+
+  useEffect(() => {
+    timeRef.current = 0;
+    setTime(0);
+  }, [activeTab, selectedClipId, selectedInteractionId, selectedDemoId]);
+
+  // High-DPI 2D animation loop for Tabs 1–3 (`clips`, `expressions`, `interactions`)
+  useEffect(() => {
+    if (activeTab === 'demos' || activeTab === 'qc') return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastUi = 0;
+
+    const render2d = (now: number) => {
+      const dt = Math.min(0.06, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const dur = currentDuration;
+      if (isPlaying) {
+        const next = timeRef.current + dt * speed;
+        const loop = activeTab === 'expressions' || (activeTab === 'clips' && currentClipDef.loop) || activeTab === 'interactions';
+        timeRef.current = loop ? next % dur : Math.min(dur, next);
+        if (now - lastUi > 60) {
+          lastUi = now;
+          setTime(timeRef.current);
+        }
+      }
+
+      const canvas = canvas2dRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const cw = canvas.clientWidth || 360;
+          const ch = canvas.clientHeight || 480;
+          if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+            canvas.width = Math.round(cw * dpr);
+            canvas.height = Math.round(ch * dpr);
+          }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          const L = getLighting(lightingId);
+          // Clean subtle studio gradient backdrop
+          const bg = ctx.createLinearGradient(0, 0, 0, ch);
+          bg.addColorStop(0, '#1D222D');
+          bg.addColorStop(0.76, '#282E3A');
+          bg.addColorStop(1, '#191C24');
+          ctx.fillStyle = bg;
+          ctx.fillRect(0, 0, cw, ch);
+
+          // Floor line & subtle grid
+          const groundY = activeTab === 'expressions' ? ch * 1.48 : ch * 0.87;
+          if (activeTab !== 'expressions') {
+            ctx.strokeStyle = 'rgba(246, 196, 83, 0.22)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(24, groundY);
+            ctx.lineTo(cw - 24, groundY);
+            ctx.stroke();
+          }
+
+          const p = dur > 0 ? timeRef.current / dur : 0;
+
+          if (activeTab === 'clips') {
+            // Subtle root-motion horizontal travel indicator for locomotion clips
+            const travel = currentClipDef.hasRootMotion ? (Math.sin(p * Math.PI * 2 - Math.PI / 2) * 0.5 + 0.5 - 0.5) * cw * 0.22 : 0;
+            drawV2Character(ctx, {
+              characterId: charId,
+              outfitId,
+              expression: 'netral',
+              pose: 'standing',
+              angle,
+              facing: 1,
+              hairId,
+              hairColor,
+              animTime: timeRef.current,
+              animClipId: selectedClipId,
+              animProgress: p,
+              cx: cw * 0.5 + travel,
+              groundY,
+              baseHeight: ch * 0.66,
+              lightDir: L.characterLightDir,
+              shadowTint: L.characterShadowTint,
+              rimColor: L.characterRimColor,
+              envTint: L.characterTint,
+              envTintAlpha: L.characterTintAlpha * 0.5,
+              drawShadow: true,
+            });
+          } else if (activeTab === 'expressions') {
+            // Clean close-up framing of head + shoulders for expression & FX inspection
+            drawV2Character(ctx, {
+              characterId: charId,
+              outfitId,
+              expression: currentExpDef.expression,
+              expressionIntensity: expIntensity / 100,
+              mouthShape: mouthShape === 'auto' ? undefined : mouthShape,
+              fx,
+              pose: 'standing',
+              angle,
+              facing: 1,
+              hairId,
+              hairColor,
+              isTalking,
+              forceBlink,
+              animTime: timeRef.current,
+              animClipId: 'A01',
+              animProgress: p,
+              cx: cw * 0.5,
+              groundY: ch * 1.56,
+              baseHeight: ch * 1.38,
+              lightDir: L.characterLightDir,
+              shadowTint: L.characterShadowTint,
+              rimColor: L.characterRimColor,
+              drawShadow: false,
+            });
+          } else if (activeTab === 'interactions') {
+            const sim = buildInteractionPreviewState(selectedInteractionId, selectedPropKind, p);
+            const isDual = Boolean(currentInteractionDef.requiresSecondActor);
+
+            // Simple grounded prop table hint for I01/I04/I11
+            if (selectedInteractionId === 'I01' || selectedInteractionId === 'I04' || selectedInteractionId === 'I11') {
+              ctx.fillStyle = '#5D402C';
+              ctx.strokeStyle = '#302522';
+              ctx.lineWidth = 2;
+              const tx = cw * 0.64;
+              const ty = groundY - ch * 0.25;
+              ctx.fillRect(tx - 34, ty, 68, 12);
+              ctx.strokeRect(tx - 34, ty, 68, 12);
+              ctx.fillRect(tx - 26, ty + 12, 8, groundY - ty - 12);
+              ctx.fillRect(tx + 18, ty + 12, 8, groundY - ty - 12);
+            }
+
+            if (isDual) {
+              drawV2Character(ctx, {
+                characterId: charId,
+                outfitId,
+                expression: 'senang',
+                pose: 'standing',
+                angle: 'three_quarter_right',
+                facing: 1,
+                hairId,
+                hairColor,
+                animTime: timeRef.current,
+                animClipId: sim.clipA,
+                animProgress: p,
+                heldProp: sim.heldA,
+                headLookY: sim.lookY,
+                cx: cw * 0.34,
+                groundY,
+                baseHeight: ch * 0.58,
+                lightDir: L.characterLightDir,
+                shadowTint: L.characterShadowTint,
+                rimColor: L.characterRimColor,
+                drawShadow: true,
+              });
+              drawV2Character(ctx, {
+                characterId: charId === 'female_std' ? 'male_std' : 'female_std',
+                outfitId: charId === 'female_std' ? 'kemeja' : 'blus',
+                expression: 'senang',
+                pose: 'standing',
+                angle: 'three_quarter_left',
+                facing: 1,
+                animTime: timeRef.current + 0.3,
+                animClipId: sim.clipB,
+                animProgress: p,
+                heldProp: sim.heldB,
+                cx: cw * 0.66,
+                groundY,
+                baseHeight: ch * 0.58,
+                lightDir: L.characterLightDir,
+                shadowTint: L.characterShadowTint,
+                rimColor: L.characterRimColor,
+                drawShadow: true,
+              });
+            } else {
+              drawV2Character(ctx, {
+                characterId: charId,
+                outfitId,
+                expression: 'netral',
+                pose: 'standing',
+                angle,
+                facing: 1,
+                hairId,
+                hairColor,
+                animTime: timeRef.current,
+                animClipId: sim.clipA,
+                animProgress: p,
+                heldProp: sim.heldA,
+                headLookY: sim.lookY,
+                cx: cw * 0.48,
+                groundY,
+                baseHeight: ch * 0.64,
+                lightDir: L.characterLightDir,
+                shadowTint: L.characterShadowTint,
+                rimColor: L.characterRimColor,
+                drawShadow: true,
+              });
+            }
+          }
+        }
+      }
+      rafId = requestAnimationFrame(render2d);
+    };
+
+    rafId = requestAnimationFrame(render2d);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    activeTab,
     isPlaying,
-    time,
-    animMode,
+    speed,
+    currentDuration,
+    currentClipDef,
+    currentExpDef,
+    currentInteractionDef,
+    selectedClipId,
+    selectedInteractionId,
+    selectedPropKind,
+    charId,
+    outfitId,
+    hairId,
+    hairColor,
+    angle,
     lightingId,
-    cameraPreset,
-    maleCharId,
-    maleOutfitId,
-    maleHairId,
-    maleHairColor,
-    femaleCharId,
-    femaleOutfitId,
-    femaleHairId,
-    femaleHairColor,
-    headwear,
-    expression,
+    expIntensity,
+    fx,
+    mouthShape,
+    isTalking,
+    forceBlink,
+  ]);
+
+  // WebGL 3D stage state refs (Tab 4: `demos`)
+  const demoStateRef = useRef({
+    isPlaying,
+    speed,
+    lightingId,
+    selectedDemoId,
+    d06Framing,
+    charId,
+    outfitId,
+    hairId,
+    hairColor,
   });
-  stateRef.current = {
+  demoStateRef.current = {
     isPlaying,
-    time,
-    animMode,
+    speed,
     lightingId,
-    cameraPreset,
-    maleCharId,
-    maleOutfitId,
-    maleHairId,
-    maleHairColor,
-    femaleCharId,
-    femaleOutfitId,
-    femaleHairId,
-    femaleHairColor,
-    headwear,
-    expression,
+    selectedDemoId,
+    d06Framing,
+    charId,
+    outfitId,
+    hairId,
+    hairColor,
   };
 
   const threeRef = useRef<{
@@ -225,18 +607,15 @@ export const UjiAnimasiStage: React.FC = () => {
     camera: THREE.PerspectiveCamera;
     keyLight: THREE.DirectionalLight;
     hemiLight: THREE.HemisphereLight;
-    currentEnv: BuiltEnvironment | null;
-    maleRig: ActorRig;
-    femaleRig: ActorRig;
+    currentDemo: BuiltDemoScene | null;
+    rigs: ActorRig[];
     maxAniso: number;
-    timeAccum: number;
-    lastUiSync: number;
     dispose: () => void;
   } | null>(null);
 
-  // Initialize WebGL vertical 9:16 stage once
   useEffect(() => {
-    const container = mountRef.current;
+    if (activeTab !== 'demos') return;
+    const container = mount3dRef.current;
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
@@ -250,6 +629,7 @@ export const UjiAnimasiStage: React.FC = () => {
       setWebglError('WebGL tidak tersedia di perangkat ini.');
       return;
     }
+    setWebglError(null);
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -260,7 +640,7 @@ export const UjiAnimasiStage: React.FC = () => {
 
     const rect = container.getBoundingClientRect();
     const w = Math.max(240, Math.round(rect.width));
-    const h = Math.max(420, Math.round(rect.height));
+    const h = Math.max(380, Math.round(rect.height));
     renderer.setSize(w, h);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -274,18 +654,16 @@ export const UjiAnimasiStage: React.FC = () => {
     scene.environmentIntensity = 0.42;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(54, 9 / 16, 0.1, 140);
-
+    const camera = new THREE.PerspectiveCamera(54, w / h, 0.1, 140);
     const keyLight = new THREE.DirectionalLight('#FFD9A8', 1.55);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(isSoftwareGl ? 1024 : 2048, isSoftwareGl ? 1024 : 2048);
-    keyLight.shadow.radius = 3.5;
     keyLight.shadow.camera.near = 0.5;
     keyLight.shadow.camera.far = 36;
-    keyLight.shadow.camera.left = -8;
-    keyLight.shadow.camera.right = 8;
-    keyLight.shadow.camera.top = 8;
-    keyLight.shadow.camera.bottom = -8;
+    keyLight.shadow.camera.left = -9;
+    keyLight.shadow.camera.right = 9;
+    keyLight.shadow.camera.top = 9;
+    keyLight.shadow.camera.bottom = -9;
     keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
@@ -293,27 +671,42 @@ export const UjiAnimasiStage: React.FC = () => {
     const hemiLight = new THREE.HemisphereLight('#8ABCE6', '#5F4B3B', 0.65);
     scene.add(hemiLight);
 
-    const maleRig = createActorRig();
-    const femaleRig = createActorRig();
-    scene.add(maleRig.mesh, maleRig.shadowMesh, femaleRig.mesh, femaleRig.shadowMesh);
+    const rigs: ActorRig[] = [];
+    for (let i = 0; i < MAX_ACTORS; i++) {
+      const r = createActorRig();
+      r.mesh.visible = false;
+      r.shadowMesh.visible = false;
+      scene.add(r.mesh, r.shadowMesh);
+      rigs.push(r);
+    }
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const built = buildEnvironment('kamar_tidur', maxAniso);
-    scene.add(built.group);
-    applyLightingToScene(scene, built, keyLight, hemiLight, 'pagi');
+    const initial = buildDemoScene(demoStateRef.current.selectedDemoId, maxAniso);
+    scene.add(initial.group);
+    initial.applyLighting(scene, keyLight, hemiLight, demoStateRef.current.lightingId);
+    camera.position.set(...initial.cameraPos);
+    camera.fov = initial.cameraFov;
+    camera.updateProjectionMatrix();
+    camera.lookAt(...initial.cameraLook);
 
+    const _lookTarget = new THREE.Vector3();
     let frameId = 0;
     let lastTs = performance.now();
-    const _lookTarget = new THREE.Vector3();
+    let lastUi = 0;
+    let disposed = false;
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
+        if (disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
         const state = sync && gl.getSyncParameter?.(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          frameId = window.setTimeout(poll, 6);
         } else {
           if (sync) gl.deleteSync(sync);
           frameId = window.setTimeout(cb, 80);
@@ -323,170 +716,116 @@ export const UjiAnimasiStage: React.FC = () => {
     };
 
     const tick = (now: number) => {
+      if (disposed) return;
       const inst = threeRef.current;
-      if (!inst) return;
-      const st = stateRef.current;
+      if (!inst || !inst.currentDemo) return;
+      const st = demoStateRef.current;
+      const demo = inst.currentDemo;
+      const def = getDemoDef(demo.id);
       const dt = Math.min(0.08, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
       if (st.isPlaying) {
-        inst.timeAccum = (inst.timeAccum + dt) % DURATION;
-        if (now - inst.lastUiSync > 90) {
-          inst.lastUiSync = now;
-          setTime(inst.timeAccum);
-        }
-      } else {
-        inst.timeAccum = st.time;
+        timeRef.current = (timeRef.current + dt * st.speed) % def.duration;
       }
 
-      const t = inst.timeAccum;
-      const env = inst.currentEnv;
-      if (env) {
-        // Smooth camera tracking
-        const preset = env.getCameraPreset(st.cameraPreset, true);
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, preset.pos[0], 6, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, preset.pos[1], 6, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, preset.pos[2], 6, dt);
-        camera.fov = THREE.MathUtils.damp(camera.fov, preset.fov, 6, dt);
-        camera.updateProjectionMatrix();
-        _lookTarget.set(preset.look[0], preset.look[1], preset.look[2]);
-        camera.lookAt(_lookTarget);
+      const t = timeRef.current;
+      const frame = evaluateDemoFrame(demo.id, t);
 
-        const L = getLighting(st.lightingId);
-        const anchors = env.stageAnchors;
+      if (now - lastUi > 110) {
+        lastUi = now;
+        setTime(t);
+        setDemoBeatLabel(frame.beatLabel);
+        setDemoContract(frame.activeContract);
+      }
 
-        // Compute Pengujian 01 exact 8-second choreography (strictly Front / 3/4 Left / 3/4 Right)
-        let malePos: [number, number, number] = [...anchors.maleSeat];
-        let malePose: CharacterPose = 'sitting';
-        let maleAngle: CharacterAngle = 'three_quarter_right';
-        const maleFacing: 1 | -1 = 1;
-        let maleStandUp: number | undefined = undefined;
-        let maleLookX = 0;
+      // Smooth preset camera framing (tracks D06 carX & supports Eksterior / Interior toggle)
+      const framing = demo.getFraming(st.d06Framing, frame.carX);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, framing.pos[0], 5, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, framing.pos[1], 5, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, framing.pos[2], 5, dt);
+      camera.fov = THREE.MathUtils.damp(camera.fov, framing.fov, 5, dt);
+      camera.updateProjectionMatrix();
+      _lookTarget.set(framing.look[0], framing.look[1], framing.look[2]);
+      camera.lookAt(_lookTarget);
 
-        let femalePos: [number, number, number] = [...anchors.femaleStand];
-        let femalePose: CharacterPose = 'standing';
-        let femaleAngle: CharacterAngle = 'three_quarter_left';
-        const femaleFacing: 1 | -1 = 1;
-        let femaleLookX = 0;
-
-        let maleExp = st.expression;
-        let femaleExp = st.expression;
-
-        if (st.animMode === 'test_01') {
-          if (t < 2.0) {
-            // 0-2s: Both characters & room establishing shot
-            malePos = [...anchors.maleSeat];
-            malePose = 'sitting';
-            maleStandUp = 0;
-            maleAngle = 'three_quarter_right';
-            femaleAngle = 'three_quarter_left';
-            if (st.expression === 'netral') {
-              maleExp = 'mengantuk';
-              femaleExp = 'netral';
-            }
-          } else if (t < 4.0) {
-            // 2-4s: Male character stands up naturally from bed edge
-            const p = clamp01((t - 2.0) / 2.0);
-            const e = easeInOut(p);
-            malePos = [
-              lerp(anchors.maleSeat[0], anchors.maleStandStart[0], e),
-              0,
-              lerp(anchors.maleSeat[2], anchors.maleStandStart[2], e),
-            ];
-            malePose = 'standing';
-            maleStandUp = p;
-            maleAngle = 'three_quarter_right';
-            femaleAngle = 'three_quarter_left';
-            if (st.expression === 'netral') {
-              maleExp = p < 0.5 ? 'mengantuk' : 'netral';
-            }
-          } else if (t < 7.0) {
-            // 4-7s: Male character walks naturally toward female character in 3/4 Right view
-            const p = easeInOut((t - 4.0) / 3.0);
-            malePos = [
-              lerp(anchors.maleStandStart[0], anchors.maleWalkEnd[0], p),
-              0,
-              lerp(anchors.maleStandStart[2], anchors.maleWalkEnd[2], p),
-            ];
-            malePose = 'walking';
-            maleAngle = 'three_quarter_right';
-            femaleAngle = 'three_quarter_left';
-          } else {
-            // 7-8s: Both stop and turn to look at each other
-            malePos = [...anchors.maleWalkEnd];
-            malePose = 'standing';
-            maleAngle = 'three_quarter_right';
-            maleLookX = 0.45;
-            femaleAngle = 'three_quarter_left';
-            femaleLookX = -0.45;
-            if (st.expression === 'netral') {
-              maleExp = 'senang';
-              femaleExp = 'senang';
-            }
-          }
+      // Apply live interactive 3D prop transforms
+      if (demo.handles.hingedDoorPivot) demo.handles.hingedDoorPivot.rotation.y = frame.doorAngle;
+      if (demo.handles.nightstandPhone) demo.handles.nightstandPhone.visible = frame.phoneOnTable;
+      if (demo.handles.tableCup) demo.handles.tableCup.visible = frame.cupOnTable;
+      if (demo.handles.deskBook) demo.handles.deskBook.visible = frame.bookOnDesk;
+      if (demo.handles.screwdriver) demo.handles.screwdriver.visible = frame.screwdriverOnBench;
+      if (demo.handles.cardboardBox) {
+        demo.handles.cardboardBox.visible = frame.boxState !== 'hand';
+        if (frame.boxState === 'trolley') {
+          demo.handles.cardboardBox.position.set(frame.trolleyX + 0.14, 0.5, 0.48);
         } else {
-          // Direct pose testing mode
-          malePose = st.animMode;
-          femalePose = st.animMode;
-          if (st.animMode === 'sitting') {
-            malePos = [...anchors.maleSeat];
-            femalePos = [anchors.femaleStand[0], anchors.femaleStand[1], anchors.femaleStand[2]];
-          } else {
-            malePos = [anchors.maleStandStart[0] + 0.5, anchors.maleStandStart[1], anchors.maleStandStart[2]];
-            femalePos = [anchors.femaleStand[0] - 0.3, anchors.femaleStand[1], anchors.femaleStand[2] + 0.4];
-          }
-          maleAngle = 'three_quarter_right';
-          femaleAngle = 'three_quarter_left';
+          demo.handles.cardboardBox.position.set(1.22, 1.11, -0.82);
         }
+      }
+      if (demo.handles.trolleyGroup) demo.handles.trolleyGroup.position.x = frame.trolleyX;
+      if (demo.handles.trolleyWheels) {
+        demo.handles.trolleyWheels.forEach((w) => {
+          w.rotation.z = frame.trolleyWheelSpin;
+        });
+      }
+      if (demo.handles.carGroup) demo.handles.carGroup.position.x = frame.carX;
+      if (demo.handles.carDoorPivot) demo.handles.carDoorPivot.rotation.y = frame.carDoorAngle;
+      if (demo.handles.carWheels) {
+        demo.handles.carWheels.forEach((w) => {
+          w.rotation.z = frame.carWheelSpin;
+        });
+      }
 
-        // Update 2D textures onto depth-tested 3D billboard meshes
-        updateActorTexture(inst.maleRig, {
-          characterId: st.maleCharId,
-          outfitId: st.maleOutfitId,
-          expression: maleExp,
-          pose: malePose,
-          angle: maleAngle,
-          facing: maleFacing,
-          hairId: st.maleHairId,
-          hairColor: st.maleHairColor,
-          headwear: st.headwear,
-          animTime: t,
+      const L = getLighting(st.lightingId);
+      const localClipP = ((t % 1.0) + 1.0) % 1.0;
+
+      for (let i = 0; i < MAX_ACTORS; i++) {
+        const rig = inst.rigs[i];
+        const snap = frame.actors[i];
+        if (!snap || snap.visible === false) {
+          rig.mesh.visible = false;
+          rig.shadowMesh.visible = false;
+          continue;
+        }
+        rig.mesh.visible = true;
+        rig.shadowMesh.visible = true;
+        const arch = getArchetype(snap.characterId);
+        const outfitPick: OutfitId =
+          i === 0 && isOutfitCompatible(st.outfitId, snap.characterId) ? st.outfitId : arch.defaultOutfit;
+
+        updateActorTexture(rig, {
+          characterId: snap.characterId,
+          outfitId: outfitPick,
+          expression: snap.expression,
+          pose: 'standing',
+          angle: snap.angle,
+          facing: 1,
+          hairId: i === 0 ? st.hairId : arch.defaultHairId,
+          hairColor: i === 0 ? st.hairColor : arch.defaultHairColor,
+          animTime: t + i * 0.4,
+          animClipId: snap.clipId,
+          animProgress: localClipP,
+          heldProp: snap.heldProp,
+          armPoseOverride: snap.armPoseOverride,
+          sitOverride: snap.sitOverride,
+          headLookX: snap.lookX,
+          headLookY: snap.lookY,
+          isTalking: snap.isTalking,
           lightDir: L.characterLightDir,
           shadowTint: L.characterShadowTint,
           rimColor: L.characterRimColor,
           envTint: L.characterTint,
           envTintAlpha: L.characterTintAlpha,
-          standUpProgress: maleStandUp,
-          headLookX: maleLookX,
-        });
-        updateActorTexture(inst.femaleRig, {
-          characterId: st.femaleCharId,
-          outfitId: st.femaleOutfitId,
-          expression: femaleExp,
-          pose: femalePose,
-          angle: femaleAngle,
-          facing: femaleFacing,
-          hairId: st.femaleHairId,
-          hairColor: st.femaleHairColor,
-          headwear: 'none',
-          animTime: t + 0.65,
-          lightDir: L.characterLightDir,
-          shadowTint: L.characterShadowTint,
-          rimColor: L.characterRimColor,
-          envTint: L.characterTint,
-          envTintAlpha: L.characterTintAlpha,
-          headLookX: femaleLookX,
         });
 
-        // Position characters & billboard horizontally toward camera
-        const maleYOffset = malePose === 'sitting' && st.animMode === 'test_01' ? 0.0 : 0.0;
-        inst.maleRig.mesh.position.set(malePos[0], malePos[1] + maleYOffset, malePos[2]);
-        inst.maleRig.shadowMesh.position.set(malePos[0], malePos[1] + 0.028, malePos[2]);
-        inst.maleRig.mesh.lookAt(camera.position.x, inst.maleRig.mesh.position.y, camera.position.z);
-
-        inst.femaleRig.mesh.position.set(femalePos[0], femalePos[1], femalePos[2]);
-        inst.femaleRig.shadowMesh.position.set(femalePos[0], femalePos[1] + 0.028, femalePos[2]);
-        inst.femaleRig.mesh.lookAt(camera.position.x, inst.femaleRig.mesh.position.y, camera.position.z);
+        const s = snap.scaleOverride ?? 1;
+        rig.mesh.scale.setScalar(s);
+        rig.mesh.position.set(snap.pos[0], snap.pos[1], snap.pos[2]);
+        rig.mesh.renderOrder = snap.renderOrderOverride ?? 2;
+        rig.shadowMesh.position.set(snap.pos[0], snap.pos[1] + 0.028, snap.pos[2]);
+        rig.shadowMesh.visible = s > 0.85;
+        rig.mesh.lookAt(camera.position.x, rig.mesh.position.y, camera.position.z);
       }
 
       renderer.render(scene, camera);
@@ -498,18 +837,12 @@ export const UjiAnimasiStage: React.FC = () => {
     const onResize = () => {
       const r = container.getBoundingClientRect();
       const nw = Math.max(220, Math.round(r.width));
-      const nh = Math.max(380, Math.round(r.height));
+      const nh = Math.max(360, Math.round(r.height));
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
     };
     window.addEventListener('resize', onResize);
-
-    const preset = built.getCameraPreset('tiga_perempat', true);
-    camera.position.set(...preset.pos);
-    camera.fov = preset.fov;
-    camera.updateProjectionMatrix();
-    camera.lookAt(...preset.look);
 
     threeRef.current = {
       renderer,
@@ -517,19 +850,16 @@ export const UjiAnimasiStage: React.FC = () => {
       camera,
       keyLight,
       hemiLight,
-      currentEnv: built,
-      maleRig,
-      femaleRig,
+      currentDemo: initial,
+      rigs,
       maxAniso,
-      timeAccum: 0,
-      lastUiSync: 0,
       dispose: () => {
+        disposed = true;
         window.removeEventListener('resize', onResize);
         cancelAnimationFrame(frameId);
         clearTimeout(frameId);
-        maleRig.dispose();
-        femaleRig.dispose();
-        threeRef.current?.currentEnv?.dispose();
+        rigs.forEach((r) => r.dispose());
+        threeRef.current?.currentDemo?.dispose();
         renderer.dispose();
       },
     };
@@ -539,266 +869,599 @@ export const UjiAnimasiStage: React.FC = () => {
       threeRef.current?.dispose();
       threeRef.current = null;
     };
-  }, []);
+  }, [activeTab]);
 
-  // Swap environment live
+  // Swap 3D demo scene cleanly
   useEffect(() => {
     const inst = threeRef.current;
-    if (!inst) return;
-    if (inst.currentEnv) {
-      inst.scene.remove(inst.currentEnv.group);
-      inst.currentEnv.dispose();
+    if (!inst || activeTab !== 'demos') return;
+    if (inst.currentDemo) {
+      inst.scene.remove(inst.currentDemo.group);
+      inst.currentDemo.dispose();
     }
-    const built = buildEnvironment(envId, inst.maxAniso);
-    inst.scene.add(built.group);
-    inst.currentEnv = built;
-    applyLightingToScene(inst.scene, built, inst.keyLight, inst.hemiLight, lightingId);
+    const nextDemo = buildDemoScene(selectedDemoId, inst.maxAniso);
+    inst.scene.add(nextDemo.group);
+    inst.currentDemo = nextDemo;
+    nextDemo.applyLighting(inst.scene, inst.keyLight, inst.hemiLight, lightingId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [envId]);
+  }, [selectedDemoId, activeTab]);
 
-  // Update lighting live
+  // Update lighting live in 3D demo stage
   useEffect(() => {
     const inst = threeRef.current;
-    if (!inst || !inst.currentEnv) return;
-    applyLightingToScene(inst.scene, inst.currentEnv, inst.keyLight, inst.hemiLight, lightingId);
-  }, [lightingId]);
+    if (!inst || !inst.currentDemo || activeTab !== 'demos') return;
+    inst.currentDemo.applyLighting(inst.scene, inst.keyLight, inst.hemiLight, lightingId);
+  }, [lightingId, activeTab]);
 
-  const handleRestart = () => {
-    setTime(0);
-    if (threeRef.current) threeRef.current.timeAccum = 0;
-    setIsPlaying(true);
-  };
+  const interactionLive =
+    activeTab === 'interactions'
+      ? buildInteractionPreviewState(selectedInteractionId, selectedPropKind, currentDuration > 0 ? time / currentDuration : 0)
+      : null;
 
-  const handleScrub = (val: number) => {
-    setTime(val);
-    if (threeRef.current) threeRef.current.timeAccum = val;
-  };
+  const displayedContract = activeTab === 'demos' ? demoContract : interactionLive?.contract ?? null;
 
   return (
     <section className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] lg:items-start">
-        {/* Clean 9:16 Vertical Stage — ZERO text, subtitles, title, or watermark inside frame */}
-        <div className="mx-auto w-full max-w-[360px] space-y-3 sm:max-w-[390px] lg:mx-0">
-          <div className="relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0D1018]">
-            {webglError ? (
-              <div className="flex h-full items-center justify-center p-6 text-center text-sm text-[#C7CBD6]">
-                {webglError}
-              </div>
-            ) : (
-              <div ref={mountRef} className="h-full w-full" />
-            )}
+      {/* Top 5 clear Tahap 02 tabs */}
+      <div className="mb-4 flex flex-wrap gap-1.5 border-b border-white/10 pb-3">
+        {STAGE_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              activeTab === tab.id
+                ? 'bg-[#F6C453] text-[#090A0F]'
+                : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'qc' ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3 rounded-xl border border-white/10 bg-[#11131A] p-5">
+            <h3 className="text-sm font-semibold text-[#F6C453]">Checklist Implementasi Tahap 02 & 02.1</h3>
+            <ul className="space-y-2 text-xs text-[#D7DAE2]">
+              {[
+                'Anti-clipping D01: A15/A16 berbaring di atas permukaan kasur (y = 0.66), bangun → duduk tepi ranjang → berdiri → ambil ponsel → buka pintu berengsel.',
+                'D02 Kafe ditingkatkan ke standar detail Ruang Keluarga (wainscot, sofa berbantal, mesin kopi, cangkir berongga, piring berbibir & sendok) dengan paha/lutut/kaki duduk terbaca jelas.',
+                'D01/D03/D04/D05/D06 langsung memakai ulang builder asli Menu Lingkungan (threeEnvironments.ts) tanpa duplikasi sederhana.',
+                'D03 Sekolah memakai meja depan tanpa halangan dengan pena menulis & serah terima buku tunggal (tanpa duplikasi).',
+                'D04 Workshop mengunci kedua tangan pada sisi kardus (carry_box) & gagang troli merah (push_trolley) saat berpindah bersama roda poros Z.',
+                'D05 Trotoar kota memarkir 3 mobil di sisi luar agar jalur pejalan kaki tengah bersih dari halangan.',
+                'D06 Mobil bodi solid (kaca saja transparan) dengan tombol Framing Uji: Eksterior 3/4 & Interior / Kabin 3/4 untuk memeriksa grip kemudi.',
+                '24 klip (A01–A24), 10 ekspresi (E01–E10), 12 interaksi (I01–I12), FX opsional default OFF, tanpa telinga/simbol, dan seluruh Tahap 01 + episode Lima Menit Lagi tetap utuh.',
+              ].map((item) => (
+                <li key={item} className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#5CC98A]" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
           </div>
 
-          {/* Playback Bar */}
-          <div className="space-y-2 rounded-xl border border-white/10 bg-[#11131A] p-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsPlaying((p) => !p)}
-                className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-lg bg-[#F6C453] text-[#090A0F] transition-colors hover:bg-[#FFD36E]"
-                aria-label={isPlaying ? 'Jeda' : 'Putar'}
-              >
-                {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={handleRestart}
-                className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-lg bg-white/5 text-[#F4F3EE] transition-colors hover:bg-white/10"
-                aria-label="Ulangi"
-              >
-                <RotateCcw className="h-4 w-4" />
-              </button>
-              <div className="flex-1 px-1">
-                <input
-                  type="range"
-                  min={0}
-                  max={DURATION}
-                  step={0.05}
-                  value={time}
-                  onChange={(e) => handleScrub(parseFloat(e.target.value))}
-                  aria-label="Garis waktu uji animasi"
-                  className="h-1.5 w-full cursor-pointer accent-[#F6C453]"
-                />
-                <div className="mt-1 flex items-center justify-between text-[11px] font-mono-tabular text-[#9EA3B3]">
-                  <span>{time.toFixed(1)} dtk</span>
-                  <span>8.0 dtk · 30 FPS</span>
+          <div className="space-y-4 rounded-xl border border-white/10 bg-[#11131A] p-5">
+            <div>
+              <h3 className="text-sm font-semibold text-[#F6C453]">Ringkasan Reused vs Aset Baru (D01–D06)</h3>
+              <div className="mt-2 space-y-2">
+                {DEMO_SCENES_6.map((d) => {
+                  const reusedCount = d.requiredProps.filter((p) => p.reused).length;
+                  const newCount = d.requiredProps.filter((p) => !p.reused).length;
+                  return (
+                    <div key={d.id} className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2 text-xs">
+                      <span className="font-medium text-[#F4F3EE]">
+                        {d.id} · {d.title} ({d.duration} dtk)
+                      </span>
+                      <span className="font-mono-tabular text-[#9EA3B3]">
+                        {reusedCount} existing · {newCount} baru
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#F6C453]/30 bg-[#F6C453]/10 p-3 text-xs text-[#EED597]">
+              Status Tahap 02.1 siap diuji langsung di Preview. Implementasi berhenti pada Tahap 02.1 dan menunggu persetujuan sebelum lanjut ke Tahap 03.
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)] lg:items-start">
+          {/* Clean Unobstructed Viewport */}
+          <div className="mx-auto w-full max-w-[360px] space-y-3 sm:max-w-[390px] lg:mx-0">
+            <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0D1018]">
+              {activeTab === 'demos' ? (
+                webglError ? (
+                  <div className="flex h-full items-center justify-center p-6 text-center text-sm text-[#C7CBD6]">
+                    {webglError}
+                  </div>
+                ) : (
+                  <div ref={mount3dRef} className="h-full w-full" />
+                )
+              ) : (
+                <canvas ref={canvas2dRef} className="block h-full w-full" />
+              )}
+            </div>
+
+            {/* Universal Playback Bar */}
+            <div className="space-y-2 rounded-xl border border-white/10 bg-[#11131A] p-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPlaying((p) => !p)}
+                  className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg bg-[#F6C453] text-[#090A0F] transition-colors hover:bg-[#FFD36E]"
+                  aria-label={isPlaying ? 'Jeda' : 'Putar'}
+                >
+                  {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg bg-white/5 text-[#F4F3EE] transition-colors hover:bg-white/10"
+                  aria-label="Ulangi"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                </button>
+                <div className="flex-1 px-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={currentDuration}
+                    step={0.02}
+                    value={Math.min(time, currentDuration)}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      timeRef.current = v;
+                      setTime(v);
+                    }}
+                    aria-label="Scrub garis waktu"
+                    className="h-1.5 w-full cursor-pointer accent-[#F6C453]"
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[11px] font-mono-tabular text-[#9EA3B3]">
+                    <span>{time.toFixed(1)} dtk</span>
+                    <span>{currentDuration.toFixed(1)} dtk</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Speed selector */}
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-[#9EA3B3]">Kecepatan</span>
+                <div className="flex gap-1">
+                  {SPEED_OPTIONS.map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => setSpeed(sp)}
+                      className={`rounded px-2 py-1 text-[11px] font-mono-tabular font-semibold ${
+                        speed === sp ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                      }`}
+                    >
+                      {sp}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {activeTab === 'demos' && demoBeatLabel && (
+                <p className="text-[11px] text-[#D6AE5A]">{demoBeatLabel}</p>
+              )}
+              {activeTab === 'clips' && (
+                <p className="text-[11px] text-[#D6AE5A]">
+                  {currentClipDef.id} · {currentClipDef.name} — {currentClipDef.description}
+                </p>
+              )}
+              {activeTab === 'expressions' && (
+                <p className="text-[11px] text-[#D6AE5A]">
+                  {currentExpDef.id} · {currentExpDef.label} — {currentExpDef.description}
+                </p>
+              )}
+              {activeTab === 'interactions' && (
+                <p className="text-[11px] text-[#D6AE5A]">
+                  {currentInteractionDef.id} · {currentInteractionDef.name} — {currentInteractionDef.description}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Right Controls Column */}
+          <div className="space-y-4 rounded-xl border border-white/10 bg-[#11131A] p-4 sm:p-5">
+            {/* Tab-specific library grid */}
+            {activeTab === 'clips' && (
+              <div>
+                <span className="mb-2 block text-xs font-semibold text-[#F4F3EE]">
+                  24 Animasi Tubuh Reusable (A01–A24)
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-4">
+                  {ANIM_CLIPS_24.map((clip) => (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      onClick={() => setSelectedClipId(clip.id)}
+                      className={`rounded-lg px-2.5 py-2 text-left text-[11px] transition-colors ${
+                        selectedClipId === clip.id
+                          ? 'bg-[#F6C453] text-[#090A0F]'
+                          : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="block font-mono-tabular font-bold">{clip.id}</span>
+                      <span className="block truncate">{clip.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'expressions' && (
+              <div className="space-y-4">
+                <div>
+                  <span className="mb-2 block text-xs font-semibold text-[#F4F3EE]">10 Ekspresi Wajah (E01–E10)</span>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                    {EXPRESSION_CODES_10.map((exp) => (
+                      <button
+                        key={exp.id}
+                        type="button"
+                        onClick={() => setSelectedExpCode(exp.id)}
+                        className={`rounded-lg px-2.5 py-2 text-left text-[11px] transition-colors ${
+                          selectedExpCode === exp.id
+                            ? 'bg-[#F6C453] text-[#090A0F]'
+                            : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="block font-mono-tabular font-bold">{exp.id}</span>
+                        <span className="block truncate">{exp.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Intensity & Mouth Shapes */}
+                <div className="grid gap-4 border-t border-white/10 pt-4 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-xs text-[#F4F3EE]">
+                      <span className="font-semibold">Intensitas Ekspresi</span>
+                      <span className="font-mono-tabular text-[#F6C453]">{expIntensity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={expIntensity}
+                      onChange={(e) => setExpIntensity(Number(e.target.value))}
+                      className="h-1.5 w-full cursor-pointer accent-[#F6C453]"
+                    />
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsTalking((v) => !v)}
+                        className={`rounded-lg px-3 py-1.5 text-[11px] font-medium ${
+                          isTalking ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                        }`}
+                      >
+                        Bicara Live: {isTalking ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForceBlink((v) => !v)}
+                        className={`rounded-lg px-3 py-1.5 text-[11px] font-medium ${
+                          forceBlink ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                        }`}
+                      >
+                        Kedip: {forceBlink ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">Bentuk Mulut</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setMouthShape('auto')}
+                        className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                          mouthShape === 'auto' ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6]'
+                        }`}
+                      >
+                        Auto
+                      </button>
+                      {MOUTH_SHAPE_OPTIONS.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setMouthShape(m.id)}
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                            mouthShape === m.id ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 6 Optional FX toggles (ALL OFF by default!) */}
+                <div className="border-t border-white/10 pt-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#F4F3EE]">Efek Ekspresi Opsional (Default OFF)</span>
+                    <button
+                      type="button"
+                      onClick={() => setFx({ ...DEFAULT_EXPRESSION_EFFECTS })}
+                      className="text-[11px] text-[#9EA3B3] hover:text-[#F4F3EE]"
+                    >
+                      Matikan semua
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {(
+                      [
+                        { key: 'sweat', label: 'Tetesan keringat' },
+                        { key: 'tears', label: 'Air mata' },
+                        { key: 'blush', label: 'Pipi merah' },
+                        { key: 'tremor', label: 'Garis getaran' },
+                        { key: 'eyesX', label: 'Mata X' },
+                        { key: 'dizzy', label: 'Efek pusing' },
+                      ] as { key: keyof ExpressionEffects; label: string }[]
+                    ).map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setFx((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
+                        className={`rounded-lg px-2.5 py-2 text-[11px] font-medium transition-colors ${
+                          fx[item.key] ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                        }`}
+                      >
+                        {item.label}: {fx[item.key] ? 'ON' : 'OFF'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'interactions' && (
+              <div className="space-y-4">
+                <div>
+                  <span className="mb-2 block text-xs font-semibold text-[#F4F3EE]">12 Aksi Interaksi Benda (I01–I12)</span>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-4">
+                    {INTERACTIONS_12.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedInteractionId(item.id)}
+                        className={`rounded-lg px-2.5 py-2 text-left text-[11px] transition-colors ${
+                          selectedInteractionId === item.id
+                            ? 'bg-[#F6C453] text-[#090A0F]'
+                            : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="block font-mono-tabular font-bold">{item.id}</span>
+                        <span className="block truncate">{item.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {currentInteractionDef.compatibleProps.length > 1 && (
+                  <div className="border-t border-white/10 pt-3">
+                    <span className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">Properti Kompatibel</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {currentInteractionDef.compatibleProps.map((pk) => (
+                        <button
+                          key={pk}
+                          type="button"
+                          onClick={() => setSelectedPropKind(pk)}
+                          className={`rounded-lg px-3 py-1.5 text-[11px] font-medium capitalize ${
+                            selectedPropKind === pk ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6]'
+                          }`}
+                        >
+                          {pk.replace('_', ' ')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'demos' && (
+              <div className="space-y-4">
+                <div>
+                  <span className="mb-2 block text-xs font-semibold text-[#F4F3EE]">6 Adegan Uji 3D (D01–D06)</span>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {DEMO_SCENES_6.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDemoId(d.id);
+                          if (d.id !== 'D06') setD06Framing('exterior');
+                        }}
+                        className={`rounded-lg px-2.5 py-2 text-left text-[11px] transition-colors ${
+                          selectedDemoId === d.id
+                            ? 'bg-[#F6C453] text-[#090A0F]'
+                            : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="block font-mono-tabular font-bold">
+                          {d.id} · {d.duration} dtk
+                        </span>
+                        <span className="block truncate">{d.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {selectedDemoId === 'D06' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F6C453]/30 bg-[#F6C453]/10 px-3 py-2">
+                    <span className="text-[11px] font-semibold text-[#F6C453]">Framing Uji D06</span>
+                    <div className="flex gap-1.5">
+                      {(
+                        [
+                          { id: 'exterior', label: 'Eksterior 3/4' },
+                          { id: 'interior', label: 'Interior / Kabin 3/4' },
+                        ] as { id: D06FramingMode; label: string }[]
+                      ).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => setD06Framing(mode.id)}
+                          className={`rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                            d06Framing === mode.id
+                              ? 'bg-[#F6C453] text-[#090A0F]'
+                              : 'bg-black/30 text-[#EED597] hover:bg-black/45'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Required props checklist */}
+                <div className="border-t border-white/10 pt-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#F4F3EE]">
+                      Properti Wajib ({currentDemoDef.locationLabel})
+                    </span>
+                    <span className="text-[11px] text-[#9EA3B3]">{currentDemoDef.actorsSummary}</span>
+                  </div>
+                  <div className="grid max-h-[140px] grid-cols-1 gap-1 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {currentDemoDef.requiredProps.map((prop) => (
+                      <div
+                        key={prop.name}
+                        className="flex items-center justify-between rounded bg-white/5 px-2.5 py-1 text-[11px] text-[#C7CBD6]"
+                      >
+                        <span className="truncate">
+                          {prop.count}× {prop.name}
+                        </span>
+                        <span className={`ml-2 shrink-0 text-[10px] font-semibold ${prop.reused ? 'text-[#5CC98A]' : 'text-[#F6C453]'}`}>
+                          {prop.reused ? 'reused' : 'baru'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[11px] text-[#9EA3B3]">{currentDemoDef.passCriteria}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Live Minimal Data Contract readout (for Interaksi & Uji Adegan) */}
+            {displayedContract && (
+              <div className="rounded-lg border border-white/10 bg-[#191C26] p-3 text-[11px]">
+                <span className="mb-1.5 block font-semibold text-[#F6C453]">Kontrak Data & State Aktif</span>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono-tabular text-[#D7DAE2] sm:grid-cols-3">
+                  <div>
+                    <span className="text-[#8E95A5]">phase:</span> {displayedContract.currentPhase}
+                  </div>
+                  <div>
+                    <span className="text-[#8E95A5]">hand:</span> {displayedContract.hand}
+                  </div>
+                  <div>
+                    <span className="text-[#8E95A5]">target:</span> {displayedContract.targetId}
+                  </div>
+                  <div className="col-span-2 sm:col-span-3">
+                    <span className="text-[#8E95A5]">owner:</span> {displayedContract.attachmentOwner}
+                  </div>
+                  <div className="col-span-2 sm:col-span-3">
+                    <span className="text-[#8E95A5]">state:</span> {displayedContract.stateBefore} → {displayedContract.stateAfter}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Shared Character / Outfit / Orientation / Lighting Controls */}
+            <div className="grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="t2-char" className="mb-1 block text-xs font-semibold text-[#F4F3EE]">
+                  Karakter Uji
+                </label>
+                <select
+                  id="t2-char"
+                  value={charId}
+                  onChange={(e) => {
+                    const id = e.target.value as CharacterTypeId;
+                    const a = getArchetype(id);
+                    setCharId(id);
+                    setHairId(a.defaultHairId);
+                    setHairColor(a.defaultHairColor);
+                    if (!isOutfitCompatible(outfitId, id)) setOutfitId(a.defaultOutfit);
+                  }}
+                  className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-2.5 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                >
+                  {CHARACTER_ARCHETYPES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="t2-outfit" className="mb-1 block text-xs font-semibold text-[#F4F3EE]">
+                  Pakaian (Pendek / Panjang)
+                </label>
+                <select
+                  id="t2-outfit"
+                  value={outfitId}
+                  onChange={(e) => setOutfitId(e.target.value as OutfitId)}
+                  className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-2.5 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                >
+                  {OUTFIT_COLLECTION.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.label} ({o.sleeveLength})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <span className="mb-1 block text-xs font-semibold text-[#F4F3EE]">Orientasi (3 Arah)</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {ORIENTATION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAngle(opt.id)}
+                      className={`min-h-[38px] rounded-lg text-[11px] font-medium ${
+                        angle === opt.id ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <span className="mb-1 block text-xs font-semibold text-[#F4F3EE]">Pencahayaan</span>
+                <div className="grid grid-cols-4 gap-1">
+                  {LIGHTING_PRESETS.map((lp) => (
+                    <button
+                      key={lp.id}
+                      type="button"
+                      onClick={() => setLightingId(lp.id)}
+                      className={`min-h-[38px] rounded-lg text-[11px] font-medium ${
+                        lightingId === lp.id ? 'bg-[#F6C453] text-[#090A0F]' : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
+                      }`}
+                    >
+                      {lp.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
-            <p className="text-[11px] text-[#D6AE5A]">{getBeatLabel(time, animMode)}</p>
-          </div>
-        </div>
 
-        {/* All Interactive Controls (every control updates the live 9:16 scene!) */}
-        <div className="space-y-5 rounded-xl border border-white/10 bg-[#11131A] p-4 sm:p-5">
-          {/* Animation Mode */}
-          <div>
-            <span className="mb-2 block text-xs font-semibold text-[#F4F3EE]">Mode Animasi</span>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: 'test_01', label: 'Uji 01 (8 dtk)' },
-                  { id: 'standing', label: 'Berdiri' },
-                  { id: 'sitting', label: 'Duduk' },
-                  { id: 'walking', label: 'Berjalan' },
-                  { id: 'running', label: 'Berlari' },
-                  { id: 'elbow_bend', label: 'Tekuk Siku' },
-                  { id: 'raise_hand', label: 'Angkat' },
-                  { id: 'wave', label: 'Lambaikan' },
-                  { id: 'hold_item', label: 'Pegang' },
-                ] as { id: AnimModeId; label: string }[]
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    setAnimMode(m.id);
-                    if (m.id === 'test_01') handleRestart();
-                  }}
-                  className={`min-h-[38px] rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap ${
-                    animMode === m.id
-                      ? 'bg-[#F6C453] text-[#090A0F]'
-                      : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Environment & Lighting */}
-          <div className="grid gap-4 border-t border-white/10 pt-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="uji-env" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Lingkungan 3D
+            {/* Compact hair selector so hairstyles stay verifiable on animations */}
+            <div className="border-t border-white/10 pt-3">
+              <label htmlFor="t2-hair" className="mb-1 block text-xs font-semibold text-[#F4F3EE]">
+                Model Rambut
               </label>
               <select
-                id="uji-env"
-                value={envId}
-                onChange={(e) => setEnvId(e.target.value as EnvironmentId)}
-                className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {ENVIRONMENT_COLLECTION.map((env) => (
-                  <option key={env.id} value={env.id}>
-                    {env.code}. {env.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">Pencahayaan</span>
-              <div className="grid grid-cols-4 gap-1">
-                {LIGHTING_PRESETS.map((lp) => (
-                  <button
-                    key={lp.id}
-                    type="button"
-                    onClick={() => setLightingId(lp.id)}
-                    className={`min-h-[42px] rounded-lg text-[11px] font-medium transition-colors ${
-                      lightingId === lp.id
-                        ? 'bg-[#F6C453] text-[#090A0F]'
-                        : 'bg-white/5 text-[#C7CBD6] hover:bg-white/10'
-                    }`}
-                  >
-                    {lp.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Camera & Expression */}
-          <div className="grid gap-4 border-t border-white/10 pt-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="uji-cam" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Sudut Kamera
-              </label>
-              <select
-                id="uji-cam"
-                value={cameraPreset}
-                onChange={(e) => setCameraPreset(e.target.value as CameraPresetId)}
-                className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {CAMERA_PRESETS.map((cp) => (
-                  <option key={cp.id} value={cp.id}>
-                    {cp.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="uji-exp" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Ekspresi
-              </label>
-              <select
-                id="uji-exp"
-                value={expression}
-                onChange={(e) => setExpression(e.target.value as CharacterExpression)}
-                className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {EXPRESSION_OPTIONS.map((exp) => (
-                  <option key={exp.id} value={exp.id}>
-                    {exp.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Character 1 (Male / Bed) */}
-          <div className="grid gap-4 border-t border-white/10 pt-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="uji-male-char" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Karakter 1 (Tempat Tidur)
-              </label>
-              <select
-                id="uji-male-char"
-                value={maleCharId}
-                onChange={(e) => {
-                  const id = e.target.value as CharacterTypeId;
-                  const a = getArchetype(id);
-                  setMaleCharId(id);
-                  setMaleHairId(a.defaultHairId);
-                  setMaleHairColor(a.defaultHairColor);
-                  if (!isOutfitCompatible(maleOutfitId, id)) {
-                    setMaleOutfitId(a.defaultOutfit);
-                  }
-                }}
-                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {CHARACTER_ARCHETYPES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="uji-male-out" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Pakaian Karakter 1
-              </label>
-              <select
-                id="uji-male-out"
-                value={maleOutfitId}
-                onChange={(e) => setMaleOutfitId(e.target.value as OutfitId)}
-                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {OUTFIT_COLLECTION.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="uji-male-hair" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Rambut Karakter 1
-              </label>
-              <select
-                id="uji-male-hair"
-                value={maleHairId}
-                onChange={(e) => setMaleHairId(e.target.value as HairStyleId)}
-                className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
+                id="t2-hair"
+                value={hairId}
+                onChange={(e) => setHairId(e.target.value as HairStyleId)}
+                className="min-h-[36px] w-full rounded-lg border border-white/10 bg-[#191C26] px-2.5 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
               >
                 {ALL_HAIR_STYLES.map((h) => (
                   <option key={h.id} value={h.id}>
@@ -807,129 +1470,9 @@ export const UjiAnimasiStage: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div>
-              <label htmlFor="uji-male-hcol" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Warna Rambut & Aksesori
-              </label>
-              <div className="flex gap-1.5">
-                <select
-                  id="uji-male-hcol"
-                  value={maleHairColor}
-                  onChange={(e) => setMaleHairColor(e.target.value)}
-                  className="min-h-[38px] flex-1 rounded-lg border border-white/10 bg-[#191C26] px-2 text-[11px] text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-                >
-                  {HAIR_COLORS.map((hc) => (
-                    <option key={hc.id} value={hc.hex}>
-                      {hc.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Aksesori kepala karakter 1"
-                  value={headwear}
-                  onChange={(e) => setHeadwear(e.target.value as HeadwearId)}
-                  className="min-h-[38px] w-[108px] rounded-lg border border-white/10 bg-[#191C26] px-2 text-[11px] text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-                >
-                  {HEADWEAR_OPTIONS.map((hw) => (
-                    <option key={hw.id} value={hw.id}>
-                      {hw.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Character 2 (Female / Door) */}
-          <div className="grid gap-4 border-t border-white/10 pt-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="uji-fem-char" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Karakter 2 (Dekat Pintu)
-              </label>
-              <select
-                id="uji-fem-char"
-                value={femaleCharId}
-                onChange={(e) => {
-                  const id = e.target.value as CharacterTypeId;
-                  const a = getArchetype(id);
-                  setFemaleCharId(id);
-                  setFemaleHairId(a.defaultHairId);
-                  setFemaleHairColor(a.defaultHairColor);
-                  if (!isOutfitCompatible(femaleOutfitId, id)) {
-                    setFemaleOutfitId(a.defaultOutfit);
-                  }
-                }}
-                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {CHARACTER_ARCHETYPES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="uji-fem-out" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Pakaian Karakter 2
-              </label>
-              <select
-                id="uji-fem-out"
-                value={femaleOutfitId}
-                onChange={(e) => setFemaleOutfitId(e.target.value as OutfitId)}
-                className="min-h-[40px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {OUTFIT_COLLECTION.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="uji-fem-hair" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Rambut Karakter 2
-              </label>
-              <select
-                id="uji-fem-hair"
-                value={femaleHairId}
-                onChange={(e) => setFemaleHairId(e.target.value as HairStyleId)}
-                className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-3 text-xs text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {ALL_HAIR_STYLES.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="uji-fem-hcol" className="mb-1.5 block text-xs font-semibold text-[#F4F3EE]">
-                Warna Rambut Karakter 2
-              </label>
-              <select
-                id="uji-fem-hcol"
-                value={femaleHairColor}
-                onChange={(e) => setFemaleHairColor(e.target.value)}
-                className="min-h-[38px] w-full rounded-lg border border-white/10 bg-[#191C26] px-2 text-[11px] text-[#F4F3EE] outline-none focus:border-[#F6C453]"
-              >
-                {HAIR_COLORS.map((hc) => (
-                  <option key={hc.id} value={hc.hex}>
-                    {hc.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Brief timeline guide matching PDF Section 06 */}
-          <div className="border-t border-white/10 pt-4 text-xs text-[#9EA3B3]">
-            <p className="font-semibold text-[#F4F3EE]">Alur Pengujian 01 — 1080 × 1920 · 9:16</p>
-            <p className="mt-1 leading-relaxed">
-              0–2 dtk seluruh kamar · 2–4 dtk berdiri dari tepi kasur · 4–7 dtk berjalan mendekat · 7–8 dtk saling menoleh. Tanpa teks, subtitle, atau watermark di dalam frame.
-            </p>
           </div>
         </div>
-      </div>
+      )}
     </section>
   );
 };

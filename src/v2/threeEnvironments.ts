@@ -42,7 +42,7 @@ export function detectSoftwareWebGL(): boolean {
   }
 }
 
-function makeCanvasTexture(
+export function makeCanvasTexture(
   w: number,
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
@@ -65,7 +65,7 @@ function makeCanvasTexture(
   return tex;
 }
 
-function createSkyDome(topHex: string, horizonHex: string): THREE.ShaderMaterial {
+export function createSkyDome(topHex: string, horizonHex: string): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -112,7 +112,7 @@ function createSkyDome(topHex: string, horizonHex: string): THREE.ShaderMaterial
   });
 }
 
-function makeWoodTexture(base: string, grain: string, planks: boolean, maxAniso: number, rx = 3, ry = 3) {
+export function makeWoodTexture(base: string, grain: string, planks: boolean, maxAniso: number, rx = 3, ry = 3) {
   return makeCanvasTexture(
     512,
     512,
@@ -159,7 +159,7 @@ function makeWoodTexture(base: string, grain: string, planks: boolean, maxAniso:
   );
 }
 
-function makePlasterTexture(base: string, speckle: string, maxAniso: number) {
+export function makePlasterTexture(base: string, speckle: string, maxAniso: number) {
   return makeCanvasTexture(
     256,
     256,
@@ -179,7 +179,7 @@ function makePlasterTexture(base: string, speckle: string, maxAniso: number) {
   );
 }
 
-function makeTileTexture(base: string, grout: string, maxAniso: number, rx = 4, ry = 4) {
+export function makeTileTexture(base: string, grout: string, maxAniso: number, rx = 4, ry = 4) {
   return makeCanvasTexture(
     256,
     256,
@@ -202,7 +202,7 @@ function makeTileTexture(base: string, grout: string, maxAniso: number, rx = 4, 
   );
 }
 
-function makeRugTexture(bg: string, stripe: string, accent: string, maxAniso: number) {
+export function makeRugTexture(bg: string, stripe: string, accent: string, maxAniso: number) {
   return makeCanvasTexture(
     512,
     384,
@@ -237,7 +237,7 @@ function makeRugTexture(bg: string, stripe: string, accent: string, maxAniso: nu
   );
 }
 
-function makeSoftAOTexture(maxAniso: number): THREE.CanvasTexture {
+export function makeSoftAOTexture(maxAniso: number): THREE.CanvasTexture {
   return makeCanvasTexture(
     128,
     128,
@@ -255,7 +255,7 @@ function makeSoftAOTexture(maxAniso: number): THREE.CanvasTexture {
   );
 }
 
-function makeCornerAOTexture(vertical: boolean, maxAniso: number): THREE.CanvasTexture {
+export function makeCornerAOTexture(vertical: boolean, maxAniso: number): THREE.CanvasTexture {
   return makeCanvasTexture(
     64,
     64,
@@ -275,7 +275,7 @@ function makeCornerAOTexture(vertical: boolean, maxAniso: number): THREE.CanvasT
   );
 }
 
-function addContactAO(
+export function addContactAO(
   parent: THREE.Object3D,
   w: number,
   d: number,
@@ -301,7 +301,7 @@ function addContactAO(
   return m;
 }
 
-function addBox(
+export function addBox(
   parent: THREE.Object3D,
   w: number,
   h: number,
@@ -321,7 +321,7 @@ function addBox(
   return m;
 }
 
-function addRoomShell(
+export function addRoomShell(
   group: THREE.Group,
   roomW: number,
   roomH: number,
@@ -397,7 +397,7 @@ function addRoomShell(
   }
 }
 
-function addWindowWithCurtains(
+export function addWindowWithCurtains(
   group: THREE.Group,
   x: number,
   y: number,
@@ -451,7 +451,7 @@ function addWindowWithCurtains(
   group.add(win);
 }
 
-function addDoor(
+export function addDoor(
   group: THREE.Group,
   x: number,
   z: number,
@@ -487,7 +487,7 @@ function addDoor(
   group.add(door);
 }
 
-function addPottedPlant(group: THREE.Group, x: number, z: number, scale = 1): void {
+export function addPottedPlant(group: THREE.Group, x: number, z: number, scale = 1): void {
   const p = new THREE.Group();
   p.position.set(x, 0, z);
   p.scale.setScalar(scale);
@@ -539,7 +539,7 @@ function addPottedPlant(group: THREE.Group, x: number, z: number, scale = 1): vo
   group.add(p);
 }
 
-function addFramedArt(group: THREE.Group, x: number, y: number, z: number, rotY: number, w: number, h: number, bg: string, accent: string, maxAniso: number, textures: THREE.Texture[]) {
+export function addFramedArt(group: THREE.Group, x: number, y: number, z: number, rotY: number, w: number, h: number, bg: string, accent: string, maxAniso: number, textures: THREE.Texture[]) {
   const artTex = makeCanvasTexture(
     256,
     256,
@@ -576,9 +576,19 @@ function addFramedArt(group: THREE.Group, x: number, y: number, z: number, rotY:
   group.add(g);
 }
 
+export interface BuildEnvOptions {
+  /** Omit static door so D01 mounts an articulated hinged door with identical visual detail */
+  omitStaticDoor?: boolean;
+  /** Omit static street cars so D05/D06 position unobstructed cars & interactive car */
+  omitCars?: boolean;
+  /** Omit right-side workstations so D04 mounts workbench/trolley while keeping detailed kantor shell & PC desk */
+  omitFrontWorkstations?: boolean;
+}
+
 export function buildEnvironment(
   envId: EnvironmentId,
-  maxAniso: number
+  maxAniso: number,
+  options?: BuildEnvOptions
 ): BuiltEnvironment {
   const group = new THREE.Group();
   const windowGlowMats: THREE.MeshBasicMaterial[] = [];
@@ -762,7 +772,9 @@ export function buildEnvironment(
     // Windows with softer curtains
     addWindowWithCurtains(group, -2.1, 1.82, -2.54, 1.65, 1.25, 0, '#BFA992', windowGlowMats);
     addWindowWithCurtains(group, -3.14, 1.85, 0.55, 1.5, 1.2, Math.PI / 2, '#BFA992', windowGlowMats);
-    addDoor(group, 2.45, -2.54, 0, '#6F4B2D');
+    if (!options?.omitStaticDoor) {
+      addDoor(group, 2.45, -2.54, 0, '#6F4B2D');
+    }
 
     // Woven rug
     const rug = new THREE.Mesh(
@@ -1193,11 +1205,13 @@ export function buildEnvironment(
     group.add(cab);
     addContactAO(group, 1.15, 0.88, 2.85, 0, -2.15, softAOTex, 0.62);
 
-    const wsCoords: [number, number][] = [
-      [-1.7, -0.95],
-      [0.35, -0.95],
-      [-0.65, 1.05],
-    ];
+    const wsCoords: [number, number][] = options?.omitFrontWorkstations
+      ? [[-1.7, -0.95]]
+      : [
+          [-1.7, -0.95],
+          [0.35, -0.95],
+          [-0.65, 1.05],
+        ];
     wsCoords.forEach(([wx, wz], i) => {
       const ws = new THREE.Group();
       ws.position.set(wx, 0, wz);
@@ -1513,8 +1527,10 @@ export function buildEnvironment(
       addContactAO(group, 4.1, 2.25, cx, 0.02, cz, softAOTex, 0.74);
       group.add(car);
     };
-    addCar(-4.0, 1.55, '#9E3E33', 1);
-    addCar(4.6, 0.1, '#395C7E', -1);
+    if (!options?.omitCars) {
+      addCar(-4.0, 1.55, '#9E3E33', 1);
+      addCar(4.6, 0.1, '#395C7E', -1);
+    }
 
     stageAnchors = {
       maleSeat: [-1.7, 0.16, -2.6],
